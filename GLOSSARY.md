@@ -60,7 +60,7 @@ The list of up to 12 Products a Shopper last opened, kept only in their own brow
 _Avoid_: history
 
 **Search suggestion**:
-One entry offered under the search box while a Shopper is still typing, leading straight to the page of a Product, Category, Brand, Collection or Campaign page. It shows a picture (when there is one), a name and its type. A Brand has no page of its own, so it leads to the search results filtered to that Brand. Sold-out Products can be suggested, after the others.
+One entry offered under the search box while a Shopper is still typing, leading straight to the page of a Product, Category, Brand, Collection or Campaign page. It shows a picture (when there is one), a name and its type; a sub-Category also shows the name of the Category directly above it, and is found by that name too, after Categories matching by their own. A Brand has no page of its own, so it leads to the search results filtered to that Brand. Sold-out Products can be suggested, after the others.
 _Avoid_: autocomplete, completion, search result (that is the results page)
 
 **Report**:
