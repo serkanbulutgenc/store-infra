@@ -122,6 +122,14 @@ test("Enter opens the results page with the box prefilled", async ({ page }) => 
   await expect(searchBox(page)).toHaveValue(shop.token);
 });
 
+test("a misspelled word also finds the Product on the results page", async ({ page }) => {
+  const { query, path } = extras.misspelled;
+  // Loaded directly: submitting from the homepage, its own cards could satisfy the check.
+  await page.goto(`/ara?q=${query}`);
+
+  await expect(page.getByRole("main").locator(`a[href="${path}"]`).first()).toBeVisible();
+});
+
 test("an archived Product is no longer suggested after a rebuild", async ({ page }) => {
   const { query, kept, archived } = extras.pair;
   await typeQuery(page, query);
@@ -164,6 +172,8 @@ test.describe("with Elasticsearch stopped", () => {
 
     await searchBox(page).press("Enter");
     await expect(page).toHaveURL(resultsFor(shop.token));
+    // Loaded afresh: until the page changes, the homepage's own cards could satisfy the check.
+    await page.reload({ waitUntil: "networkidle" });
     await expect(
       page.getByRole("main").locator(`a[href="${shop.product.path}"]`).first(),
     ).toBeVisible();

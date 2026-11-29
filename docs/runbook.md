@@ -179,7 +179,7 @@ Put the `store-api` DSN in `env/django.env` and the `store-web` DSN in `env/web.
 
 ## Search suggestions (Elasticsearch)
 
-Optional service `elasticsearch` (profile `search`, image pinned in `compose.yaml`). It serves only the suggestions under the Storefront search box; `/ara` and everything else work without it (ADR 0002). It needs an api release that includes Search suggestions, and the search box shows them only with a web release that has the panel.
+Optional service `elasticsearch` (profile `search`, image pinned in `compose.yaml`). It serves the suggestions under the Storefront search box and, from the api release with store-infra#197, adds Product matches to the results page; `/ara` falls back to Postgres without it, and everything else works (ADR 0002). It needs an api release that includes Search suggestions, and the search box shows them only with a web release that has the panel.
 
 It is on the internal `data` network with no published port, and has **no login and no TLS**: anything on that network can read or change the index. Never publish its port. The index is derived from Postgres, so it is **not backed up**, only rebuilt.
 
