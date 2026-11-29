@@ -121,7 +121,7 @@ services:
       timeout: 3s
       retries: 10
 
-  # Search suggestions only (ADR 0002). Optional and off by default: COMPOSE_PROFILES=search
+  # Search suggestions and extra matches on the results page (ADR 0002). Optional and off by default: COMPOSE_PROFILES=search
   # in .env and ELASTICSEARCH_URL in env/django.env, see docs/runbook.md ("Search suggestions").
   # Nothing depends on it. No login or TLS: it is only on the internal network, with no port.
   elasticsearch:

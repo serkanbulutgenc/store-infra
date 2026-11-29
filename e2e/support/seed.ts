@@ -951,6 +951,8 @@ export interface SearchExtrasSeed {
   turkish: { name: string; query: string };
   /** Two published Products found by `query`; the spec archives `archived`. */
   pair: { query: string; kept: string; archived: { slug: string; title: string } };
+  /** A published Product, and a word of its name misspelled. */
+  misspelled: { query: string; name: string; path: string };
 }
 
 /** What the Turkish letters and archiving specs search for. Leaves shop settings alone. */
@@ -962,6 +964,9 @@ export function seedSearchExtras(): SearchExtrasSeed {
     name: `E2E Gümüşçülük Işıltısı ${token}`,
     query: `gumusculuk isiltisi ${token}`,
   };
+  // Two letters swapped: Postgres finds nothing for it, Elasticsearch does. Earlier runs'
+  // Products match too, so the newest one leads.
+  const misspelled = { query: "elbsie", name: `E2E Elbise ${token}` };
   const script = `
 import json
 from oscar.apps.catalogue.models import ProductClass
@@ -986,13 +991,21 @@ def publish(title):
 # The Category's name has the token too, but another word, so the query below leaves it out.
 kept = publish("E2E Kalan ürün ${pairToken}")
 archived = publish("E2E Kalkan ürün ${pairToken}")
-print("SEEDED " + json.dumps({"kept": kept["title"], "archived": archived}))
+misspelled = publish(${JSON.stringify(misspelled.name)})
+print("SEEDED " + json.dumps({"kept": kept["title"], "archived": archived, "misspelled": misspelled["slug"]}))
 `;
   const out = runDjangoScript(script);
   const match = out.match(/SEEDED (\{.*\})/);
   if (!match?.[1]) throw new Error(`seeding failed (see api container logs for the traceback):\n${out}`);
-  const pair = JSON.parse(match[1]) as Omit<SearchExtrasSeed["pair"], "query">;
-  return { turkish, pair: { query: `ürün ${pairToken}`, ...pair } };
+  const { misspelled: slug, ...pair } = JSON.parse(match[1]) as Omit<
+    SearchExtrasSeed["pair"],
+    "query"
+  > & { misspelled: string };
+  return {
+    turkish,
+    pair: { query: `ürün ${pairToken}`, ...pair },
+    misspelled: { ...misspelled, path: `/urun/${slug}` },
+  };
 }
 
 /** Archive a Product as the Dashboard does. */
