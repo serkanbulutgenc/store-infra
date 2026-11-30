@@ -82,20 +82,34 @@ test("on a phone the thumbnails sit in a row under the photo", async ({ page }) 
   expect(list && main && list.y >= main.y + main.height - 1).toBe(true);
 });
 
-test("attributes and description are tabs, with the reviews below them", async ({ page }) => {
+test("the details and the reviews are tabs, and the rating line opens the reviews", async ({
+  page,
+}) => {
   await open(page, gallery.title);
   const tabs = page.getByRole("tablist");
-  await expect(tabs.getByRole("tab")).toHaveText(["Ürün özellikleri", "Açıklama"]);
+  await expect(tabs.getByRole("tab")).toHaveText([
+    "Ürün özellikleri",
+    "Açıklama",
+    "Yorumlar (0)",
+    "Teslimat ve iade",
+  ]);
   await expect(page.getByRole("tab", { name: "Ürün özellikleri" })).toHaveAttribute(
     "aria-selected",
     "true",
   );
   const empty = page.getByText("Henüz değerlendirme yok.");
+  await expect(empty).toBeHidden();
+  await page.getByRole("button", { name: "Henüz değerlendirme yok", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "Yorumlar (0)" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   await expect(empty).toBeVisible();
   const [list, reviews] = await Promise.all([tabs.boundingBox(), empty.boundingBox()]);
   expect(list && reviews && reviews.y > list.y + list.height).toBe(true);
   await page.getByRole("tab", { name: "Açıklama" }).click();
   await expect(page.getByText("Açıklama yok.")).toBeVisible();
+  await expect(empty).toBeHidden();
 });
 
 test("switching colour changes the photos, the sizes and the stock label", async ({ page }) => {
