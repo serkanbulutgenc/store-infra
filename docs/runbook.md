@@ -105,7 +105,7 @@ It downloads and decrypts the latest database and media chain, builds a scratch 
 
 | Date | Backup | By | Result | Notes |
 | --- | --- | --- | --- | --- |
-| | | | not yet run on a live server | `scripts/test-backup.sh` covers the flow with fakes |
+| 2026-11-30 | 2026-11-30 | Owner | pass | 1 min 37 s; details in [restore-drill-log.md](launch/restore-drill-log.md) |
 
 ## Monitoring and alerts
 
