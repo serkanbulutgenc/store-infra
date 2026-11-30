@@ -30,7 +30,7 @@ Go-live is blocked until every box is ticked and one restore drill is logged in 
 | 5c | DNS owned by the Owner | | | |
 | 5d | Sitemap submitted in Google Search Console | | | |
 | 6a | One successful restore drill logged | 2026-11-30 | Owner (Serkan) | [restore-drill-log.md](restore-drill-log.md) |
-| 6b | Owner confirmed the 24-hour loss window | | | |
+| 6b | Owner confirmed the 24-hour loss window | 2026-11-30 | Owner (Serkan) | [decisions.md](decisions.md) |
 | 7 | Existing shop stock loaded into the Dashboard (see [stock-load.md](stock-load.md)) | | | |
 
 ## Blockers to clear first
