@@ -1,8 +1,18 @@
 # Store
 
-An online store where customers browse products, pick a colour and size, and buy.
+An online store where Shoppers browse products, pick a colour and size, and buy.
 
 ## Language
+
+### People
+
+**Shopper**:
+Anyone using the storefront, signed in or not. Staff and Owner are not Shoppers.
+_Avoid_: visitor, user
+
+**Customer**:
+A Shopper who is signed in to an account.
+_Avoid_: member, user
 
 ### Catalog
 
@@ -10,7 +20,7 @@ An online store where customers browse products, pick a colour and size, and buy
 A thing the store sells, shown on a listing card and a detail page.
 
 **Variant**:
-One purchasable combination of a Product's Colour and Size, with its own stock. A customer always adds a Variant to the basket, never a Product.
+One purchasable combination of a Product's Colour and Size, with its own stock. A Shopper always adds a Variant to the basket, never a Product.
 _Avoid_: SKU, option
 
 **Colour**:
@@ -22,11 +32,11 @@ A Product's size choice within a Colour (for example "M" or "42").
 _Avoid_: Beden (in code and docs; it is only the Turkish UI label)
 
 **One-size Product**:
-A Product whose selected Colour has exactly one Variant. The customer has no size to choose, so that Variant is picked automatically. Judged per Colour: a Colour with several Sizes still asks for one.
+A Product whose selected Colour has exactly one Variant. The Shopper has no size to choose, so that Variant is picked automatically. Judged per Colour: a Colour with several Sizes still asks for one.
 _Avoid_: single-size, sizeless
 
 **Single-Variant Product**:
-A Product with exactly one Variant: one Colour with one Size. The customer has nothing to choose, so a listing card adds it to the basket at once. A One-size Product with several Colours is not one.
+A Product with exactly one Variant: one Colour with one Size. The Shopper has nothing to choose, so a listing card adds it to the basket at once. A One-size Product with several Colours is not one.
 _Avoid_: simple product, product without variants
 
 **Photo**:
@@ -37,7 +47,7 @@ The formatted text a Product shows on its detail page, written by Owner or Staff
 _Avoid_: Details, body
 
 **Thumbnail**:
-A small Photo shown beside the main Photo so the customer can switch which one is large. Shown only when the selected Colour has more than one Photo.
+A small Photo shown beside the main Photo so the Shopper can switch which one is large. Shown only when the selected Colour has more than one Photo.
 
 **Stock alert**:
 A Shopper's request, for one sold-out Variant, to be emailed once when it is back in stock. Needs the Shopper's specific consent and a confirmed email address; it ends after the email is sent, is rejected, or lapses after 90 days.
