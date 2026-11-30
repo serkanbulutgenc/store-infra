@@ -12,11 +12,17 @@ test.beforeAll(() => {
 
 const menu = (page: Page) => page.getByRole("navigation", { name: "Hesap menüsü" });
 const header = (page: Page) => page.getByRole("banner");
-/** The account icon by its current name. `aria-expanded` appears once the app knows who is looking. */
-const icon = (page: Page, name: string) => header(page).locator(`a[aria-label="${name}"][aria-expanded]`);
+/**
+ * The account icon by what it opens; for a signed-in person their name follows in the label.
+ * `aria-expanded` appears once the app knows who is looking.
+ */
+const icon = (page: Page, name: string) =>
+  header(page).locator(
+    `a[aria-label="${name}"][aria-expanded], a[aria-label^="${name}, "][aria-expanded]`,
+  );
 const entries = (page: Page) => menu(page).locator("p, a, button").allInnerTexts();
 
-const GUEST = ["Giriş yap", "Üye ol", "Sipariş takibi", "Favorilerim", "İletişim"];
+const GUEST = ["Giriş yap", "Üye ol", "Sipariş takibi", "Favorilerim"];
 
 test("a guest signs in from the menu and returns to the page, then signs out from the home page", async ({ page }) => {
   await page.goto("/iletisim");
@@ -34,15 +40,14 @@ test("a guest signs in from the menu and returns to the page, then signs out fro
   await page.getByRole("main").getByRole("button", { name: "Giriş yap" }).click();
   await expect(page).toHaveURL(/\/iletisim$/);
 
+  // The Customer has no name, so the email stands beside the icon.
+  await expect(icon(page, "Hesabım")).toContainText("Hesabım");
+  await expect(icon(page, "Hesabım")).toContainText(customer.email);
   await icon(page, "Hesabım").hover();
   expect(await entries(page)).toEqual([
     customer.email,
     "Siparişlerim",
     "Favorilerim",
-    "Adreslerim",
-    "Profil",
-    "Güvenlik",
-    "İletişim",
     "Çıkış yap",
   ]);
   await menu(page).getByRole("link", { name: "Siparişlerim" }).click();
@@ -127,6 +132,8 @@ test("Staff get the Dashboard and sign-out only", async ({ browser, baseURL }) =
   const page = await context.newPage();
   try {
     await page.goto("/iletisim");
+    // "Yönetim paneli" and, under it, the Staff member's name or email.
+    await expect(icon(page, "Yönetim paneli")).toHaveText(/^Yönetim paneli\s*\S/);
     await icon(page, "Yönetim paneli").hover();
     expect(await entries(page)).toEqual(["Yönetim paneli", "Çıkış yap"]);
 
