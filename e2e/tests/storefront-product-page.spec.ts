@@ -91,7 +91,6 @@ test("the details and the reviews are tabs, and the rating line opens the review
     "Ürün özellikleri",
     "Açıklama",
     "Yorumlar (0)",
-    "Teslimat ve iade",
   ]);
   await expect(page.getByRole("tab", { name: "Ürün özellikleri" })).toHaveAttribute(
     "aria-selected",
@@ -110,6 +109,15 @@ test("the details and the reviews are tabs, and the rating line opens the review
   await page.getByRole("tab", { name: "Açıklama" }).click();
   await expect(page.getByText("Açıklama yok.")).toBeVisible();
   await expect(empty).toBeHidden();
+});
+
+test("every tab label fits on a 320px phone", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await open(page, gallery.title);
+  const tabs = page.getByRole("tablist").getByRole("tab");
+  await expect(tabs).toHaveCount(3);
+  for (const tab of await tabs.all())
+    expect(await tab.evaluate((el) => el.scrollWidth - el.clientWidth), await tab.innerText()).toBeLessThanOrEqual(0);
 });
 
 test("switching colour changes the photos, the sizes and the stock label", async ({ page }) => {
