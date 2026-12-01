@@ -3,7 +3,7 @@ import { runDjangoScript } from "../support/stack";
 
 const run = Date.now().toString(36);
 const title = (i: number) => `Ana Sayfa ${run} ${i}`;
-const COUNT = 6;
+const COUNT = 7; // one more than the slider takes
 const saleTitle = title(COUNT - 1); // the newest product, so it leads every rail
 
 test.beforeAll(() => {
@@ -59,6 +59,57 @@ test("the slider arrows move between slides", async ({ page }) => {
   }).toPass();
   await hero(page).getByRole("button", { name: "Önceki" }).click();
   await expect(thumbs.first()).toHaveAttribute("aria-current", "true");
+});
+
+const slides = (page: Page) => hero(page).locator('[aria-roledescription="slide"]');
+const slideThumbs = (page: Page) =>
+  hero(page).getByRole("list", { name: "Slaytlar" }).getByRole("button");
+
+/** The slide area's box and every thumbnail's box. */
+async function sliderBoxes(page: Page) {
+  const picture = await slides(page).first().boundingBox();
+  const thumbs = await Promise.all(
+    (await slideThumbs(page).all()).map((t) => t.boundingBox()),
+  );
+  if (!picture || thumbs.some((t) => !t)) throw new Error("the slider has no box");
+  return { picture, thumbs: thumbs.map((t) => t as NonNullable<typeof t>) };
+}
+
+test("the slider shows six slides with their pictures in a row under it", async ({ page }) => {
+  await page.goto("/");
+  await expect(slides(page)).toHaveCount(6);
+  await expect(slideThumbs(page)).toHaveCount(6);
+
+  const { picture, thumbs } = await sliderBoxes(page);
+  expect(picture.height).toBeCloseTo(608, 0);
+  for (const thumb of thumbs) {
+    expect(thumb.y).toBeGreaterThanOrEqual(picture.y + picture.height);
+    expect(thumb.y).toBeCloseTo(thumbs[0]?.y ?? 0, 0);
+  }
+});
+
+test("a paused slider stays put after the pointer leaves it", async ({ page }) => {
+  await page.goto("/");
+  const first = slideThumbs(page).first();
+  // The slider paints before it hydrates, and a click before that does nothing.
+  await expect(async () => {
+    await hero(page).getByRole("button", { name: "Kaydırmayı duraklat" }).click();
+    await expect(
+      hero(page).getByRole("button", { name: "Kaydırmayı oynat" }),
+    ).toBeVisible({ timeout: 1500 });
+  }).toPass();
+  // Over the slide, then away, with nothing in the slider focused.
+  await slides(page).first().hover();
+  await page.mouse.move(0, 799);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  // Longer than the 6 s a slide is shown for.
+  await page.waitForTimeout(7500);
+  await expect(first).toHaveAttribute("aria-current", "true");
+
+  await hero(page).getByRole("button", { name: "Kaydırmayı oynat" }).click();
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.mouse.move(0, 799);
+  await expect(first).toHaveAttribute("aria-current", "false", { timeout: 9000 });
 });
 
 test("the on-sale rail lists the discounted product with its percentage", async ({ page }) => {
@@ -148,21 +199,38 @@ test.describe("slider Collection", () => {
     setSliderCollection("published", [title(0), title(COUNT - 1)]);
     await page.goto("/");
     await expect(thumbs(page)).toHaveCount(2);
-    await expect(thumbs(page).first()).toContainText(title(0));
-    await expect(thumbs(page).nth(1)).toContainText(title(COUNT - 1));
+    await expect(thumbs(page).first()).toHaveAccessibleName(title(0));
+    await expect(thumbs(page).nth(1)).toHaveAccessibleName(title(COUNT - 1));
   });
 
   test("an unpublished Collection leaves the slider on the newest Products", async ({ page }) => {
     setSliderCollection("draft", [title(0)]);
     await page.goto("/");
-    await expect(thumbs(page).first()).toContainText(saleTitle);
+    await expect(thumbs(page).first()).toHaveAccessibleName(saleTitle);
     expect(await thumbs(page).count()).toBeGreaterThan(2);
   });
 
   test("an empty published Collection does too", async ({ page }) => {
     setSliderCollection("published", []);
     await page.goto("/");
-    await expect(thumbs(page).first()).toContainText(saleTitle);
+    await expect(thumbs(page).first()).toHaveAccessibleName(saleTitle);
+  });
+});
+
+test.describe("small phone", () => {
+  test.use({ viewport: { width: 320, height: 700 } });
+
+  test("all six slide pictures fit under the slider without scrolling", async ({ page }) => {
+    await page.goto("/");
+    await expect(slideThumbs(page)).toHaveCount(6);
+    const { picture, thumbs } = await sliderBoxes(page);
+    for (const thumb of thumbs) {
+      expect(thumb.y).toBeGreaterThanOrEqual(picture.y + picture.height);
+      expect(thumb.x).toBeGreaterThanOrEqual(0);
+      expect(thumb.x + thumb.width).toBeLessThanOrEqual(320);
+      // The smallest target size WCAG 2.2 accepts.
+      expect(Math.min(thumb.width, thumb.height)).toBeGreaterThanOrEqual(24);
+    }
   });
 });
 

@@ -144,6 +144,15 @@ test("the Owner uploads slides for a Slayt, reorders them, and they show in that
     await img(home, ALT.one).elementHandle(),
   );
   expect(secondFirst).toBe(true);
+  // Uploaded slides get the same row of pictures under the slider.
+  const slider = home.getByRole("region", { name: "Öne çıkan kampanyalar" }).filter({
+    has: img(home, ALT.two),
+  });
+  const thumbs = slider.getByRole("list", { name: "Slaytlar" }).getByRole("button");
+  await expect(thumbs).toHaveCount(2);
+  const slide = await img(home, ALT.two).boundingBox();
+  const thumb = await thumbs.first().boundingBox();
+  expect(thumb?.y).toBeGreaterThanOrEqual((slide?.y ?? 0) + (slide?.height ?? Infinity));
   await shopper.close();
   await owner.close();
 });
