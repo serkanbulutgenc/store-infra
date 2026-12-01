@@ -8,7 +8,7 @@ import {
   seedStockAlertShop,
   setStockAlerts,
 } from "../support/seed";
-import { openListing } from "../support/storefront";
+import { openListing, pickSoldOutSize } from "../support/storefront";
 
 // Stock alerts from "Haber ver" to the alert email (GLOSSARY: Stock alert). One sold-out Size, two
 // guests, one Staff user. Staff holds `manage_settings` directly because an Owner needs TOTP.
@@ -40,21 +40,9 @@ async function asStaff<T>(browser: Browser, baseURL: string | undefined, work: (
   }
 }
 
-/** The product page with the sold-out Size M picked. */
-async function pickSoldOutSize(page: Page) {
-  await page.goto(`/urun/${shop.slug}`);
-  // A click before the page has hydrated is lost, so click again until the Size is picked.
-  const size = page.getByRole("button", { name: "M (tükendi)" });
-  await expect(async () => {
-    await size.click();
-    await expect(size).toHaveAttribute("aria-pressed", "true", { timeout: 1000 });
-  }).toPass();
-  await expect(page.getByRole("button", { name: "Tükendi", exact: true })).toBeDisabled();
-}
-
 /** Subscribe as a guest and confirm from the email's link, as a Shopper would. */
 async function subscribeAndConfirm(page: Page, email: string) {
-  await pickSoldOutSize(page);
+  await pickSoldOutSize(page, shop.slug);
   await page.getByRole("button", { name: "Haber ver", exact: true }).click();
   await page.getByLabel("E-posta", { exact: true }).fill(email);
   await page.getByRole("checkbox").check();
@@ -86,7 +74,7 @@ async function waitingInGrid(page: Page): Promise<string> {
 }
 
 test("with the setting off a sold-out Size has no Haber ver", async ({ page }) => {
-  await pickSoldOutSize(page);
+  await pickSoldOutSize(page, shop.slug);
 
   await expect(page.getByRole("button", { name: "Haber ver", exact: true })).toHaveCount(0);
 });
@@ -101,7 +89,7 @@ test("the Dashboard switch turns Haber ver on", async ({ browser, baseURL, page 
     await expect(staff.getByText("Ayarlar kaydedildi.")).toBeVisible();
   });
 
-  await pickSoldOutSize(page);
+  await pickSoldOutSize(page, shop.slug);
   await expect(page.getByRole("button", { name: "Haber ver", exact: true })).toBeVisible();
 });
 
@@ -127,7 +115,7 @@ test("the consent box must be ticked, and a guest is waiting only after confirmi
   baseURL,
   page,
 }) => {
-  await pickSoldOutSize(page);
+  await pickSoldOutSize(page, shop.slug);
   await page.getByRole("button", { name: "Haber ver", exact: true }).click();
   await page.getByLabel("E-posta", { exact: true }).fill(guestA);
   await page.getByRole("button", { name: "Haber ver", exact: true }).click();

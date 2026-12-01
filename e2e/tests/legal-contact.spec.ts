@@ -81,9 +81,9 @@ test("changing a Legal page's address redirects the old URL and the footer follo
   // The old address answers with a permanent redirect to the new one, not a copy of the page.
   const old = await vp.request.get(`/yasal/${legal.slug}`, { maxRedirects: 0 });
   expect(old.status()).toBe(301);
-  expect(old.headers().location).toContain(`/yasal/${newSlug}`);
+  expect(new URL(old.headers().location ?? "", baseURL).pathname).toBe(`/${newSlug}`);
   await vp.goto(`/yasal/${legal.slug}`);
-  await expect(vp).toHaveURL(new RegExp(`/yasal/${newSlug}$`));
+  await expect(vp).toHaveURL(`/${newSlug}`);
   await expect(vp.getByRole("heading", { name: legal.title })).toBeVisible();
 
   // The Footer menu points at the page, not at an address, so its link now has the new one.
@@ -91,7 +91,10 @@ test("changing a Legal page's address redirects the old URL and the footer follo
   const link = vp
     .getByRole("navigation", { name: "Yasal bilgiler" })
     .getByRole("link", { name: legal.title });
-  await expect(link).toHaveAttribute("href", `/yasal/${newSlug}`);
+  // The API builds the menu's links: `/yasal/<url>` until store-infra #212, `/<url>` after it.
+  await expect(link).toHaveAttribute("href", new RegExp(`^(/yasal)?/${newSlug}$`));
+  await link.click();
+  await expect(vp).toHaveURL(`/${newSlug}`);
   await visitor.close();
 });
 

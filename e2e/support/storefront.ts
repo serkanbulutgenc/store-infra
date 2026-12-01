@@ -46,3 +46,15 @@ export async function checkoutAndPlace(page: Page, email?: string): Promise<stri
 export async function openListing(page: Page) {
   await page.goto("/ara", { waitUntil: "networkidle" });
 }
+
+/** The product page of `slug` with its sold-out Size M picked. */
+export async function pickSoldOutSize(page: Page, slug: string) {
+  await page.goto(`/urun/${slug}`);
+  // A click before the page has hydrated is lost, so click again until the Size is picked.
+  const size = page.getByRole("button", { name: "M (tükendi)" });
+  await expect(async () => {
+    await size.click();
+    await expect(size).toHaveAttribute("aria-pressed", "true", { timeout: 1000 });
+  }).toPass();
+  await expect(page.getByRole("button", { name: "Tükendi", exact: true })).toBeDisabled();
+}
