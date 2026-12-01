@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
-import { seedViewedShop, type ViewedSeed } from "../support/seed";
+import { loginState } from "../support/auth";
+import { seedStaff, seedViewedShop, type ViewedSeed } from "../support/seed";
 
 // The Basket preview on the header's basket icon: a mouse opens it by hovering, keyboard
 // focus opens it too, and a tap goes straight to the basket page.
@@ -110,6 +111,24 @@ test("on a touch screen a tap goes straight to the basket page", async ({ browse
     await icon(page).tap();
     await expect(page).toHaveURL(/\/sepet$/);
     await expect(preview(page)).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});
+
+test("Staff open a Product page without a refusal message, and an empty preview", async ({ browser, baseURL }) => {
+  const storageState = await loginState(browser, baseURL, seedStaff());
+  const context = await browser.newContext({ baseURL, locale: "tr-TR", storageState });
+  const page = await context.newPage();
+  try {
+    const answered = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/store/basket");
+    await page.goto(`/urun/${shop.products[0]?.slug}`, { waitUntil: "networkidle" });
+    expect((await answered).status()).toBe(403); // Staff really are signed in
+    // Counted once, not retried: a retry would pass as soon as a toast had faded.
+    expect(await page.getByText("Panel kullanıcıları mağaza hesabı kullanamaz.").count()).toBe(0);
+
+    await icon(page).hover();
+    await expect(preview(page)).toContainText("Sepetiniz boş.");
   } finally {
     await context.close();
   }
