@@ -61,7 +61,7 @@ The formatted text a Product shows on its detail page, written by Owner or Staff
 _Avoid_: Details, body
 
 **Thumbnail**:
-A small Photo shown beside the main Photo so the Shopper can switch which one is large. Shown only when the selected Colour has more than one Photo.
+A small Photo shown beside the main Photo so the Shopper can switch which one is large. Shown only when the selected Colour has more than one Photo. The home page slider also has Thumbnails: one picture per slide, at most six, in a row under it, shown when there is more than one slide.
 
 **Stock alert**:
 A Shopper's request, for one sold-out Variant, to be emailed once when it is back in stock. Needs the Shopper's specific consent and a confirmed email address; it ends after the email is sent, is rejected, or lapses after 90 days.
