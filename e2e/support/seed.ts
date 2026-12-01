@@ -486,7 +486,10 @@ export interface ViewedSeed {
   products: { slug: string; title: string }[];
 }
 
-/** Four published Products for the Recently viewed rail. Leaves shop settings alone. */
+/**
+ * Four published one-Variant Products, for the Recently viewed rail and the Basket preview.
+ * Leaves shop settings alone.
+ */
 export function seedViewedShop(): ViewedSeed {
   const run = Date.now().toString(36);
   const script = `
