@@ -29,13 +29,13 @@ test.describe.configure({ mode: "serial" });
 test.beforeAll(async ({ browser, baseURL }) => {
   const out = runDjangoScript(`
 import json
-from store_backend.services import legal_pages
+from store_backend.services import static_pages
 from store_backend.shop.models import ContactCategory
 from django.core.cache import cache
 
 ContactCategory.objects.get_or_create(name=${JSON.stringify(n.category)})
 cache.delete_pattern("ratelimit:contact:*")
-print("LEGAL " + json.dumps({"slug": legal_pages.slug_of("${PAGE}"), "title": legal_pages.current("${PAGE}").title}))
+print("LEGAL " + json.dumps({"slug": static_pages.slug_of("${PAGE}"), "title": static_pages.current("${PAGE}").title}))
 `);
   const match = out.match(/LEGAL (\{.*\})/);
   if (!match?.[1]) throw new Error(out);
@@ -49,12 +49,12 @@ print("LEGAL " + json.dumps({"slug": legal_pages.slug_of("${PAGE}"), "title": le
 // so later specs and the footer find it where they expect it.
 test.afterAll(() => {
   runDjangoScript(`
-from store_backend.services import legal_pages
+from store_backend.services import static_pages
 from store_backend.users.models import User
 
 actor = User.objects.get(email=${JSON.stringify(owner.email)})
-if legal_pages.slug_of("${PAGE}") != ${JSON.stringify(legal.slug)}:
-    legal_pages.change_slug(actor, "${PAGE}", ${JSON.stringify(legal.slug)})
+if static_pages.slug_of("${PAGE}") != ${JSON.stringify(legal.slug)}:
+    static_pages.change_slug(actor, "${PAGE}", ${JSON.stringify(legal.slug)})
 print("RESTORED")
 `);
 });
