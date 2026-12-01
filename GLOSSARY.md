@@ -14,6 +14,20 @@ _Avoid_: visitor, user
 A Shopper who is signed in to an account.
 _Avoid_: member, user
 
+**Guest**:
+A Shopper who is not signed in to an account. A Guest can still buy.
+_Avoid_: anonymous user
+
+### Buying
+
+**Basket**:
+The Variants a Shopper has chosen to buy, with their quantities, kept before an Order is placed. A Guest has one too. It reserves no stock.
+_Avoid_: cart
+
+**Basket preview**:
+The short look at the Basket that opens from the header's basket icon, where a Shopper can remove a line. Everything else is done on the basket page.
+_Avoid_: mini cart, basket menu
+
 ### Catalog
 
 **Product**:
