@@ -69,14 +69,14 @@ const patches = (page: Page) => {
   return bodies;
 };
 
-test("shows the tabs and the legal versions on their own tab", async ({ page }) => {
+test("shows the tabs and the Required page versions on their own tab", async ({ page }) => {
   await openSettings(page);
   for (const name of [
     "Kargo ve ücretler",
     "Banka bilgileri",
     "Bildirimler",
     "Satıcı bilgileri",
-    "Yasal metin sürümleri",
+    "Zorunlu sayfa sürümleri",
   ]) {
     await expect(tab(page, name)).toBeVisible();
   }
@@ -84,8 +84,8 @@ test("shows the tabs and the legal versions on their own tab", async ({ page }) 
   await expect(tab(page, "Ana sayfa afişi")).toHaveCount(0);
   // Free shipping is not a Settings field (it will be a Campaign); only the fallback fee is.
   await expect(page.getByLabel("Ücretsiz kargo eşiği (₺)")).toHaveCount(0);
-  await tab(page, "Yasal metin sürümleri").click();
-  await expect(page.getByRole("tabpanel", { name: /Yasal/ })).toBeVisible();
+  await tab(page, "Zorunlu sayfa sürümleri").click();
+  await expect(page.getByRole("tabpanel", { name: /Zorunlu sayfa/ })).toBeVisible();
 });
 
 test("edits in two tabs are saved with a single PATCH", async ({ page }) => {

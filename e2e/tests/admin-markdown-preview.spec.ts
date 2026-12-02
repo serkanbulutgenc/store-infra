@@ -18,7 +18,7 @@ print("CLEANED")
 `);
 });
 
-test("the Legal page and Campaign page editors preview behind a toggle", async ({
+test("the Static page and Campaign page editors preview behind a toggle", async ({
   browser,
   baseURL,
 }) => {
@@ -26,8 +26,8 @@ test("the Legal page and Campaign page editors preview behind a toggle", async (
   const context = await browser.newContext({ baseURL, storageState: state, locale: "tr-TR" });
   const page = await context.newPage();
 
-  // Legal page: the text is a box, there is no always-visible preview, and the toggle swaps them.
-  await page.goto("/admin/legal-pages/privacy_notice");
+  // Static page: the text is a box, there is no always-visible preview, and the toggle swaps them.
+  await page.goto("/admin/pages/privacy_notice");
   const text = page.getByLabel("Metin (Markdown)");
   await expect(text).toBeVisible();
   await expect(page.getByRole("region", { name: "Önizleme" })).toHaveCount(0);
