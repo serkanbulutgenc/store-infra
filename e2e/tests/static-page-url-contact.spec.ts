@@ -4,7 +4,7 @@ import { mailTo } from "../support/mail";
 import { seedOwner, seedStaff } from "../support/seed";
 import { runDjangoScript } from "../support/stack";
 
-// Store-infra #122: Legal page URLs and the Contact service, from the Dashboard to the Storefront
+// Store-infra #122: a Required Static page's URL and the Contact service, from the Dashboard to the Storefront
 // and the mailbox. The Owner is a real Owner (the dev stack skips TOTP); Staff are the Staff group.
 const run = Date.now().toString(36);
 const PAGE = "privacy_notice";
@@ -22,7 +22,7 @@ type State = Awaited<ReturnType<typeof loginState>>;
 let owner: { email: string; password: string };
 let ownerState: State;
 let staffState: State;
-let legal: { slug: string; title: string };
+let page: { slug: string; title: string };
 
 test.describe.configure({ mode: "serial" });
 
@@ -35,17 +35,17 @@ from django.core.cache import cache
 
 ContactCategory.objects.get_or_create(name=${JSON.stringify(n.category)})
 cache.delete_pattern("ratelimit:contact:*")
-print("LEGAL " + json.dumps({"slug": static_pages.slug_of("${PAGE}"), "title": static_pages.current("${PAGE}").title}))
+print("PAGE " + json.dumps({"slug": static_pages.slug_of("${PAGE}"), "title": static_pages.current("${PAGE}").title}))
 `);
-  const match = out.match(/LEGAL (\{.*\})/);
+  const match = out.match(/PAGE (\{.*\})/);
   if (!match?.[1]) throw new Error(out);
-  legal = JSON.parse(match[1]);
+  page = JSON.parse(match[1]);
   owner = seedOwner();
   ownerState = await loginState(browser, baseURL, owner);
   staffState = await loginState(browser, baseURL, seedStaff());
 });
 
-// Put the Legal page back on its own address (an earlier address just becomes current again),
+// Put the Required page back on its own address (an earlier address just becomes current again),
 // so later specs and the footer find it where they expect it.
 test.afterAll(() => {
   runDjangoScript(`
@@ -53,13 +53,13 @@ from store_backend.services import static_pages
 from store_backend.users.models import User
 
 actor = User.objects.get(email=${JSON.stringify(owner.email)})
-if static_pages.slug_of("${PAGE}") != ${JSON.stringify(legal.slug)}:
-    static_pages.change_slug(actor, "${PAGE}", ${JSON.stringify(legal.slug)})
+if static_pages.slug_of("${PAGE}") != ${JSON.stringify(page.slug)}:
+    static_pages.change_slug(actor, "${PAGE}", ${JSON.stringify(page.slug)})
 print("RESTORED")
 `);
 });
 
-test("changing a Legal page's address redirects the old URL and the footer follows", async ({
+test("changing a Required page's address redirects the old URL and the footer follows", async ({
   browser,
   baseURL,
 }) => {
@@ -73,7 +73,7 @@ test("changing a Legal page's address redirects the old URL and the footer follo
   // The editor lists the earlier address, which still opens the page.
   await op.reload();
   await expect(
-    op.getByRole("region", { name: "Adres" }).getByRole("listitem").filter({ hasText: `/${legal.slug}` }),
+    op.getByRole("region", { name: "Adres" }).getByRole("listitem").filter({ hasText: `/${page.slug}` }),
   ).toBeVisible();
   await context.close();
 
@@ -81,20 +81,19 @@ test("changing a Legal page's address redirects the old URL and the footer follo
   const vp = await visitor.newPage();
 
   // The old address answers with a permanent redirect to the new one, not a copy of the page.
-  const old = await vp.request.get(`/yasal/${legal.slug}`, { maxRedirects: 0 });
+  const old = await vp.request.get(`/yasal/${page.slug}`, { maxRedirects: 0 });
   expect(old.status()).toBe(301);
   expect(new URL(old.headers().location ?? "", baseURL).pathname).toBe(`/${newSlug}`);
-  await vp.goto(`/yasal/${legal.slug}`);
+  await vp.goto(`/yasal/${page.slug}`);
   await expect(vp).toHaveURL(`/${newSlug}`);
-  await expect(vp.getByRole("heading", { name: legal.title })).toBeVisible();
+  await expect(vp.getByRole("heading", { name: page.title })).toBeVisible();
 
   // The Footer menu points at the page, not at an address, so its link now has the new one.
   await vp.goto("/");
   const link = vp
     .getByRole("navigation", { name: "Yasal bilgiler" })
-    .getByRole("link", { name: legal.title });
-  // The API builds the menu's links: `/yasal/<url>` until store-infra #212, `/<url>` after it.
-  await expect(link).toHaveAttribute("href", new RegExp(`^(/yasal)?/${newSlug}$`));
+    .getByRole("link", { name: page.title });
+  await expect(link).toHaveAttribute("href", `/${newSlug}`);
   await link.click();
   await expect(vp).toHaveURL(`/${newSlug}`);
   await visitor.close();

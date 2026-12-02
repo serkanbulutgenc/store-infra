@@ -122,6 +122,6 @@ test("the Footer shows a group heading as a column of its links", async ({ page 
   const external = nav.getByRole("link", { name: n.footerExternal });
   await expect(external).toHaveAttribute("target", "_blank");
   await expect(external).toHaveAttribute("rel", /noopener/);
-  // The seeded Footer still holds the Legal pages and Order tracking.
+  // The seeded Footer still holds the Required pages and Order tracking.
   await expect(nav.getByRole("link", { name: "Sipariş takibi" })).toBeVisible();
 });
