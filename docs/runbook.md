@@ -55,6 +55,8 @@ scripts/deploy.sh v1.3.2              # or deploy any earlier tag by name
 
 A rollback restarts the old images and does not run migrations backwards. So every migration must work with the previous release for one deploy: add columns and tables nullable or defaulted before the code uses them, and drop or rename only in a later release once nothing reads them. A release that breaks this rule cannot be rolled back; restore from backup instead.
 
+**Releases that cannot be rolled back.** The Static pages release (store-infra#210, backend `shop` 0032) removes the `/api/legal-pages` API and deletes the old `legal_page` search items, and the new web no longer calls the old API. Release `store-backend` and `store-frontend` together, take a database backup first (`scripts/backup.sh`, note the file), and do not use `--rollback` back to an older backend image: restore from the backup instead. The launch checklist lists what to check afterwards.
+
 `scripts/test-deploy.sh` checks the script's flow (deploy, second deploy, rollback, failed start, refused `latest`, the optional Elasticsearch, an unreadable Compose configuration) against a fake docker and runs inside `scripts/check.sh`.
 
 ## Backups and restore drill

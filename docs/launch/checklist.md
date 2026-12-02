@@ -6,7 +6,7 @@ Go-live is blocked until every box is ticked and one restore drill is logged in 
 
 | # | Item | Done (date) | Completed by | Evidence / link |
 |---|------|-------------|--------------|-----------------|
-| 1a | Lawyer-approved text loaded for every Legal page; versions bumped | | | |
+| 1a | Lawyer-approved text loaded for every Required Static page (Dashboard, Sayfalar); versions published | | | |
 | 1b | Pre-information form, withdrawal and hygiene wording, privacy notice approved and loaded | | | |
 | 1c | Lawyer mapped each checkout field to a lawful basis | | | |
 | 1d | Lawyer confirmed bank-transfer refund handling and the 30-day clock for unpaid transfers | | | |
@@ -88,3 +88,13 @@ Not part of the PRD list above, but each step needs evidence before the release 
 - Item 4b (personal-data retention): decide it together with the Reviews and Favorites rules. Both are deleted when an account is deleted (ADR 0004).
 - Item 1a/1b: the privacy notice should mention that a review shows the first name and last initial publicly, and that Favorites are stored. Ask the lawyer before the Reviews release goes public.
 - Item 7: the category path in the stock-load file may be up to five levels deep ([stock-load.md](stock-load.md)); missing ancestors are created on confirm. The matrix generator and bulk stock grid (65) can speed up the stock load in [stock-load.md](stock-load.md).
+
+**Static pages (store-infra#210-#218), release and check**
+- [ ] Release backend and frontend together, api and web on the tags that carry #217. The new web calls the `static-pages` endpoints and no longer calls `/api/legal-pages`; the new api removes `/api/legal-pages`, so an old web on the new api (or the reverse) breaks the Footer and the checkout links.
+- [ ] Take a database backup first and note its file name. Migration `shop` 0032 deletes the old `legal_page` search items and moves Menu items up, so the older backend image cannot be rolled back to: `scripts/deploy.sh --rollback` is not an option after it. To go back, restore from the backup.
+- [ ] Required pages (Owner): "Sayfalar" lists the four Required pages (privacy notice, withdrawal and returns, distance sales contract, pre-information form) with their lawyer-approved text; each opens at its own `/<url>`.
+- [ ] Old addresses: `/yasal/<url>` of each Required page answers 301 to `/<url>`; the checkout links, the stock-alert privacy link and the Footer follow a changed URL.
+- [ ] Staff (`edit_static_pages`): a new page is drafted and submitted; it is not on the Storefront until the Owner approves it in the approval queue; a rejected page shows its reason; Staff cannot edit a Required page.
+- [ ] Reserved addresses: the Owner is refused when making a page at `/sepet`, `/odeme`, `/admin`, `/api`, `/yasal` and the other Storefront routes.
+- [ ] A published page is in `/sitemap.xml`; an unpublished one is not. The Menu builder can link a page (target type "Sayfa"), and the Footer may be empty without the Storefront breaking.
+- [ ] Search: the results page no longer lists pages, and no Menu item points at a removed `legal_page`.

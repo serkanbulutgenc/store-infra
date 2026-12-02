@@ -4,7 +4,7 @@ import { seedOwner } from "../support/seed";
 import { runDjangoScript } from "../support/stack";
 
 // Store-infra #131: every Markdown field in the Dashboard shows the text or its preview behind a
-// Yazı / Önizleme toggle, never both side by side. Checked on the Legal page and Campaign page
+// Yazı / Önizleme toggle, never both side by side. Checked on the Static page and Campaign page
 // editors (the Product Description and size guide already work this way: admin-product-description).
 const run = Date.now().toString(36);
 const title = `E2E Önizleme ${run}`;
