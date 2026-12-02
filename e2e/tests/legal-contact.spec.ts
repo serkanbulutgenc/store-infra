@@ -65,14 +65,16 @@ test("changing a Legal page's address redirects the old URL and the footer follo
 }) => {
   const context = await browser.newContext({ baseURL, storageState: ownerState, locale: "tr-TR" });
   const op = await context.newPage();
-  await op.goto(`/admin/legal-pages/${PAGE}`);
+  await op.goto(`/admin/pages/${PAGE}`);
   await op.getByRole("textbox", { name: "Adres", exact: true }).fill(newSlug);
   op.once("dialog", (d) => void d.accept());
   await op.getByRole("button", { name: "Adresi değiştir" }).click();
   await expect(op.getByText("Adres değiştirildi.").first()).toBeVisible();
   // The editor lists the earlier address, which still opens the page.
   await op.reload();
-  await expect(op.getByRole("listitem").filter({ hasText: `/yasal/${legal.slug}` })).toBeVisible();
+  await expect(
+    op.getByRole("region", { name: "Adres" }).getByRole("listitem").filter({ hasText: `/${legal.slug}` }),
+  ).toBeVisible();
   await context.close();
 
   const visitor = await browser.newContext({ baseURL, locale: "tr-TR" });
