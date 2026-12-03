@@ -56,6 +56,14 @@ _Avoid_: simple product, product without variants
 **Photo**:
 A picture of a Product. It belongs to a Colour, or is shared by all Colours.
 
+**Photo viewer**:
+The full-screen view for looking through the Photos a product page shows for the selected Colour. A Shopper opens it from the main Photo.
+_Avoid_: gallery, lightbox, modal
+
+**Zoom**:
+Seeing part of a Photo enlarged, either by hovering over the main Photo or inside the Photo viewer.
+_Avoid_: magnifier
+
 **Description**:
 The formatted text a Product shows on its detail page, written by Owner or Staff. It can contain headings, lists, links, images and tables. Where there is only room for a summary (search results, share text), a plain-text excerpt of it is used.
 _Avoid_: Details, body
