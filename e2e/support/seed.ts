@@ -215,16 +215,21 @@ print("RESET")
 
 export interface GallerySeed {
   title: string;
+  /** The name of the second Colour; the product has it only when it was asked for. */
+  second: string;
 }
 
 /**
- * A published product with two sizes (S, M) in one colour and three photos, for the product page:
+ * A published product with two sizes (S, M) in one colour (unless `secondColour`) and three photos, for the product page:
  * the size picker, the thumbnail column and the tabs. The photos are generated and processed
- * in the script itself (no worker round trip). Leaves shop settings alone.
+ * in the script itself (no worker round trip). The photos belong to no colour. `width` is that of
+ * the 3:4 originals; Zoom needs wider ones than the default. `secondColour` adds another colour,
+ * which shows the same photos. Leaves shop settings alone.
  */
-export function seedGalleryProduct(): GallerySeed {
+export function seedGalleryProduct({ width = 900, secondColour = false } = {}): GallerySeed {
   const run = Date.now().toString(36);
   const title = `E2E Galeri ${run}`;
+  const second = `${run.slice(-3).toUpperCase()} Turuncu ${run}`;
   const script = `
 import io
 from django.contrib.auth.models import Group
@@ -250,9 +255,12 @@ product = catalog.create_product(
 )
 catalog.create_variant(product, colour=colour, size="S", stock=10)
 catalog.create_variant(product, colour=colour, size="M", stock=10)
+if ${secondColour ? "True" : "False"}:
+    orange = catalog.create_colour(${JSON.stringify(second)}, "#ff8800")
+    catalog.create_variant(product, colour=orange, size="M", stock=10)
 for shade in ((200, 30, 30), (30, 200, 30), (30, 30, 200)):
     buf = io.BytesIO()
-    Image.new("RGB", (900, 1200), shade).save(buf, "PNG")
+    Image.new("RGB", (${width}, ${Math.round((width * 4) / 3)}), shade).save(buf, "PNG")
     photo = media.upload(actor, product, SimpleUploadedFile("p.png", buf.getvalue(), "image/png"))
     media.process(photo.pk)
 ProductProfile.objects.filter(product=product).update(status=ProductStatus.PUBLISHED)
@@ -260,7 +268,7 @@ print("SEEDED")
 `;
   const out = runDjangoScript(script);
   if (!out.includes("SEEDED")) throw new Error(`seeding failed (see api container logs for the traceback):\n${out}`);
-  return { title };
+  return { title, second };
 }
 
 export interface ColourSeed {
