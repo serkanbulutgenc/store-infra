@@ -1042,3 +1042,29 @@ print("ARCHIVED")
 `);
   if (!out.includes("ARCHIVED")) throw new Error(`could not archive ${slug}:\n${out}`);
 }
+
+/**
+ * Deliver each cash-on-delivery Order and file a return request for one unit of its line,
+ * as the Shopper would; returns the request ids in the same order.
+ */
+export function requestReturnsFor(numbers: string[]): number[] {
+  const script = `
+import json
+from oscar.apps.order.models import Order
+from store_backend.services import order_ops, returns
+from store_backend.users.models import User
+
+actor = User.objects.filter(is_staff=True).first()
+ids = []
+for number in ${JSON.stringify(numbers)}:
+    order_ops.ship(actor, number, carrier=order_ops.carrier_names()[0], tracking_number="E2E")
+    order_ops.deliver(actor, number)
+    line = Order.objects.get(number=number).lines.get()
+    ids.append(returns.request_return(number, [returns.Item(line.pk, 1)], reason="wrong_size").pk)
+print("SEEDED " + json.dumps(ids))
+`;
+  const out = runDjangoScript(script);
+  const ids = out.match(/SEEDED (\[.*\])/)?.[1];
+  if (!ids) throw new Error(`seeding failed (see api container logs):\n${out}`);
+  return JSON.parse(ids);
+}
