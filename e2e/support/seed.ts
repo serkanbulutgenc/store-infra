@@ -96,9 +96,9 @@ print("SEEDED")
 }
 
 /** One draft product with a variant, for specs that edit a product. Leaves shop settings alone. */
-export function seedProduct(): { id: number; title: string } {
+export function seedProduct({ name = "E2E Ürün", photo = false } = {}): { id: number; title: string } {
   const run = Date.now().toString(36);
-  const title = `E2E Ürün ${run}`;
+  const title = `${name} ${run}`;
   const script = `
 import json
 from oscar.apps.catalogue.models import ProductClass
@@ -113,6 +113,18 @@ product = catalog.create_product(
     shelf_price="100.00",
 )
 catalog.create_variant(product, colour=colour, size="M", stock=3)
+if ${photo ? "True" : "False"}:
+    import io
+    from django.core.files.uploadedfile import SimpleUploadedFile
+    from PIL import Image
+    from store_backend.services import media
+    from store_backend.users.models import User
+
+    actor = User.objects.create(email="e2e-product-${run}@example.com", is_staff=True)
+    buf = io.BytesIO()
+    Image.new("RGB", (900, 1200), (30, 30, 200)).save(buf, "PNG")
+    upload = media.upload(actor, product, SimpleUploadedFile("p.png", buf.getvalue(), "image/png"))
+    media.process(upload.pk)
 print("SEEDED " + json.dumps({"id": product.id}))
 `;
   const out = runDjangoScript(script);
