@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { useStaffLogin } from "../support/auth";
+import { rowMenu } from "../support/row-menu";
 
 // The Colour dialog's colour code field has a native colour picker beside the text input.
 const run = Date.now().toString(36);
@@ -45,7 +46,7 @@ test.describe("Staff with manage_colours", () => {
     );
 
     // Editing opens with the picker on the saved colour.
-    await row.getByRole("button", { name: "Düzenle" }).click();
+    await rowMenu(page, name, "Düzenle");
     await expect(page.getByRole("dialog").getByLabel("Renk seç")).toHaveValue("#6b2d5c");
   });
 });

@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { useStaffLogin } from "../support/auth";
 import { runDjangoScript } from "../support/stack";
+import { rowMenu } from "../support/row-menu";
 
 // Ticket 73: the shared delete dialog on Brands, Suppliers, Colours, Products and Variants.
 const run = Date.now().toString(36);
@@ -56,13 +57,13 @@ test.describe("Owner", () => {
 
   test("a Brand in use is refused with the reason, a free one is deleted", async ({ page }) => {
     await page.goto("/admin/brands");
-    await del(page, n.brandUsed).click();
+    await rowMenu(page, n.brandUsed, "Sil");
     await confirm(page);
     await expect(dialog(page).getByRole("alert")).toContainText("ürün");
     await dialog(page).getByRole("button", { name: "Vazgeç" }).click();
     await expect(page.getByText(n.brandUsed)).toBeVisible();
 
-    await del(page, n.brandFree).click();
+    await rowMenu(page, n.brandFree, "Sil");
     await confirm(page);
     await expect(page.getByText("Silindi.")).toBeVisible();
     await expect(page.getByText(n.brandFree)).toHaveCount(0);
@@ -70,21 +71,21 @@ test.describe("Owner", () => {
 
   test("a Supplier is deleted", async ({ page }) => {
     await page.goto("/admin/suppliers");
-    await del(page, n.supplierFree).click();
+    await rowMenu(page, n.supplierFree, "Sil");
     await confirm(page);
     await expect(page.getByText(n.supplierFree)).toHaveCount(0);
   });
 
   test("a Colour in use offers Pasifleştir; a free one is deleted", async ({ page }) => {
     await page.goto("/admin/colours");
-    await del(page, n.colourUsed).click();
+    await rowMenu(page, n.colourUsed, "Sil");
     await confirm(page);
     await expect(dialog(page).getByRole("alert")).toBeVisible();
     await dialog(page).getByRole("button", { name: "Pasifleştir" }).click();
     await expect(page.getByText("Renk pasifleştirildi.")).toBeVisible();
     await expect(page.locator("tr", { hasText: n.colourUsed })).toContainText("Pasif");
 
-    await del(page, n.colourFree).click();
+    await rowMenu(page, n.colourFree, "Sil");
     await confirm(page);
     await expect(page.getByText(n.colourFree)).toHaveCount(0);
   });
@@ -117,6 +118,14 @@ test.describe("Staff", () => {
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       await expect(page.getByRole("button", { name: /^.* sil$/ })).toHaveCount(0);
+      // The reference screens keep "Sil" in each row's menu.
+      const menu = page.getByRole("button", { name: /işlemleri$/ }).first();
+      if (path !== "/admin/products" && (await menu.count())) {
+        await menu.click();
+        await expect(page.getByRole("menuitem", { name: "Düzenle" })).toBeVisible();
+        await expect(page.getByRole("menuitem", { name: "Sil" })).toHaveCount(0);
+        await page.keyboard.press("Escape");
+      }
     }
   });
 });

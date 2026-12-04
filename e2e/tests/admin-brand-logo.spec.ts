@@ -2,6 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { useStaffLogin } from "../support/auth";
 import { solidPng } from "../support/images";
 import { runDjangoScript } from "../support/stack";
+import { rowMenu } from "../support/row-menu";
 
 // A Brand's optional logo: uploaded in the Brand dialog, shown on the Storefront beside the
 // Brand name (product page, filter panel) once it is ready, and gone again when removed.
@@ -63,7 +64,7 @@ test("a Brand has no logo until one is uploaded: the storefront looks as before"
 
 test("a logo is uploaded in the dialog, processed, and shown in the list", async ({ page }) => {
   await page.goto("/admin/brands");
-  await row(page, seeded.brand).getByRole("button", { name: "Düzenle" }).click();
+  await rowMenu(page, seeded.brand, "Düzenle");
   await pick(page, logo());
   await save(page);
   await expect(page.getByText("Kaydedildi.")).toBeVisible();
@@ -90,7 +91,7 @@ test("the storefront shows the logo beside the Brand name, on the product page a
 
 test("a wrong file is refused in the dialog and nothing changes", async ({ page }) => {
   await page.goto("/admin/brands");
-  await row(page, seeded.brand).getByRole("button", { name: "Düzenle" }).click();
+  await rowMenu(page, seeded.brand, "Düzenle");
   await pick(page, {
     name: "logo.svg",
     mimeType: "image/svg+xml",
@@ -116,7 +117,7 @@ test("a too-small logo is refused by the server; the Brand stays saved", async (
 
 test("a logo can be added later to a Brand whose first upload failed", async ({ page }) => {
   await page.goto("/admin/brands");
-  await row(page, created).getByRole("button", { name: "Düzenle" }).click();
+  await rowMenu(page, created, "Düzenle");
   await pick(page, logo([30, 30, 200]));
   await save(page);
   await expect(row(page, created).locator("img")).toHaveAttribute("src", /\/media\/brands\//, {
@@ -140,7 +141,7 @@ test("a new Brand is created with its logo in one Save", async ({ page }) => {
 
 test("removing the logo brings the storefront back to the plain name", async ({ page }) => {
   await page.goto("/admin/brands");
-  await row(page, seeded.brand).getByRole("button", { name: "Düzenle" }).click();
+  await rowMenu(page, seeded.brand, "Düzenle");
   await dialog(page).getByRole("button", { name: "Kaldır" }).click();
   await save(page);
   await expect(page.getByText("Kaydedildi.")).toBeVisible();
