@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { useStaffLogin } from "../support/auth";
 import { runDjangoScript } from "../support/stack";
+import { rowMenu } from "../support/row-menu";
 
 // Store-backend #11 / ADR 0007: a Category, Brand or Product that a Menu item points at
 // cannot be deleted. The dialog names the Menu items; the Owner removes the item first.
@@ -90,7 +91,7 @@ test.describe("Owner", () => {
 
   test("a Brand in a Menu is refused until its Menu item is removed", async ({ page }) => {
     await page.goto("/admin/brands");
-    await del(page, n.brand).click();
+    await rowMenu(page, n.brand, "Sil");
     await expect(dialog(page)).toContainText("1 menü öğesi");
     await confirm(page);
     await expect(dialog(page).getByRole("alert")).toContainText("1 menü öğesi");
@@ -99,7 +100,7 @@ test.describe("Owner", () => {
 
     removeMenuItem("brand", n.brand);
     await page.reload();
-    await del(page, n.brand).click();
+    await rowMenu(page, n.brand, "Sil");
     await confirm(page);
     await expect(page.getByText("Silindi.")).toBeVisible();
     await expect(page.getByText(n.brand)).toHaveCount(0);
