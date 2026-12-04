@@ -106,7 +106,7 @@ test("a wrong file is refused in the dialog and nothing changes", async ({ page 
 
 test("a too-small logo is refused by the server; the Brand stays saved", async ({ page }) => {
   await page.goto("/admin/brands");
-  await page.getByRole("button", { name: "Yeni marka" }).click();
+  await page.getByRole("button", { name: "Yeni marka", exact: true }).click();
   await dialog(page).getByLabel("Ad").fill(created);
   await pick(page, { name: "kucuk.png", mimeType: "image/png", buffer: solidPng(100, 100, [0, 0, 0]) });
   await save(page);
@@ -127,7 +127,7 @@ test("a logo can be added later to a Brand whose first upload failed", async ({ 
 
 test("a new Brand is created with its logo in one Save", async ({ page }) => {
   await page.goto("/admin/brands");
-  await page.getByRole("button", { name: "Yeni marka" }).click();
+  await page.getByRole("button", { name: "Yeni marka", exact: true }).click();
   await dialog(page).getByLabel("Ad").fill(createdWithLogo);
   await pick(page, logo());
   await save(page);
