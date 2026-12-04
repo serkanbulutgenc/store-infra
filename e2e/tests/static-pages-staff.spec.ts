@@ -67,7 +67,7 @@ test("a Staff page goes live at its address only once the Owner approves it", as
   const sp = staff.page;
   await sp.goto("/admin");
   await sp.getByRole("link", { name: "Sayfalar", exact: true }).first().click();
-  await expect(sp).toHaveURL(/\/admin\/pages$/);
+  await expect(sp).toHaveURL(/\/admin\/pages(\?|$)/);
   await sp.getByRole("link", { name: "Yeni sayfa" }).click();
   await sp.getByLabel("Başlık").fill(page.title);
   await sp.getByLabel("Adres").fill(page.slug);
@@ -113,7 +113,7 @@ test("a Staff edit of a live page stays hidden until the Owner approves it, and 
 }) => {
   const staff = await as(browser, baseURL, staffState);
   const sp = staff.page;
-  await sp.goto("/admin/pages");
+  await sp.goto("/admin/pages?size=100");
   await sp.getByRole("link", { name: page.title, exact: true }).click();
   await expect(sp.getByText("sahibin onayına gider").first()).toBeVisible();
   // Published once, the address is read-only for Staff.
@@ -156,7 +156,7 @@ test("a rejected edit shows its reason to Staff and the live text stays", async 
 }) => {
   const staff = await as(browser, baseURL, staffState);
   const sp = staff.page;
-  await sp.goto("/admin/pages");
+  await sp.goto("/admin/pages?size=100");
   await sp.getByRole("link", { name: page.title, exact: true }).click();
   await sp.getByLabel("Metin (Markdown)").fill(page.rejectedEdit);
   await sp.getByRole("button", { name: "Değişikliği onaya gönder" }).click();

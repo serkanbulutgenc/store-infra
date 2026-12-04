@@ -115,7 +115,7 @@ test("a Staff edit of a live Campaign page stays hidden until the Owner approves
 }) => {
   const staff = await as(browser, baseURL, staffState);
   const sp = staff.page;
-  await sp.goto("/admin/campaign-pages");
+  await sp.goto("/admin/campaigns?tab=pages&psize=100");
   await sp.getByRole("link", { name: page.title, exact: true }).click();
   await expect(sp.getByText("sahibin onayına gider").first()).toBeVisible();
   await sp.getByLabel("Metin (Markdown)").fill(page.edited);
@@ -156,7 +156,7 @@ test("a rejected edit of a live Campaign page shows its reason to Staff and the 
   const rejectedEdit = `Reddedilecek metin ${run}.`;
   const staff = await as(browser, baseURL, staffState);
   const sp = staff.page;
-  await sp.goto("/admin/campaign-pages");
+  await sp.goto("/admin/campaigns?tab=pages&psize=100");
   await sp.getByRole("link", { name: page.title, exact: true }).click();
   await sp.getByLabel("Metin (Markdown)").fill(rejectedEdit);
   await sp.getByRole("button", { name: "Onaya gönder" }).click();
@@ -254,7 +254,7 @@ test("a Staff Banner is shown on the Storefront only after approval, and its edi
   // Staff edit the live Banner: the new message waits, the old one stays.
   const staff2 = await as(browser, baseURL, staffState);
   const sp2 = staff2.page;
-  await sp2.goto("/admin/banners");
+  await sp2.goto("/admin/banners?size=100");
   await sp2.getByRole("link", { name: banner.message, exact: true }).click();
   await sp2.getByLabel("Mesaj", { exact: true }).fill(banner.edited);
   await sp2.getByRole("button", { name: "Onaya gönder" }).click();

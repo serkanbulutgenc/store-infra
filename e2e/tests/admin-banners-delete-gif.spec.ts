@@ -49,7 +49,10 @@ test("a GIF Banner without alt text can be uploaded, shown and deleted", async (
   await page.getByRole("button", { name: /^Sil/ }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Sil" }).click();
   await expect(page.getByText("Banner silindi.").first()).toBeVisible();
-  await expect(page).toHaveURL(/\/admin\/banners$/);
+  await expect(page).toHaveURL(/\/admin\/banners(\?|$)/);
+  // The whole list: the Banner could be missing from the first page without being gone.
+  await page.goto("/admin/banners?size=100");
+  await expect(page.getByRole("button", { name: "Yeni banner" })).toBeVisible();
   await expect(page.locator(`a[href$="/admin/banners/${id}"]`)).toHaveCount(0);
   await context.close();
 });

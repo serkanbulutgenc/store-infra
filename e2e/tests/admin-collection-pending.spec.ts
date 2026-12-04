@@ -68,14 +68,14 @@ test("a submission counts on the Koleksiyonlar badge until it is approved", asyn
   await expect(entry.getByRole("status")).toBeVisible();
   const before = Number((await entry.getByRole("status").textContent())?.trim());
 
-  await op.goto("/admin/collections?status=pending_approval");
+  await op.goto("/admin/collections?status=pending_approval&size=100");
   const row = op.getByRole("row", { name: new RegExp(n.name) });
   await expect(row).toContainText("Onay bekliyor");
   await row.getByRole("link", { name: n.name, exact: true }).click();
   await op.getByRole("button", { name: "Onayla" }).click();
   await expect(op.getByText("Onaylandı.").first()).toBeVisible();
 
-  await op.goto("/admin/collections?status=pending_approval");
+  await op.goto("/admin/collections?status=pending_approval&size=100");
   await expect(op.getByRole("row", { name: new RegExp(n.name) })).toHaveCount(0);
   // Other specs may leave submissions behind, so compare the count to what it was.
   const after = op.getByRole("link", { name: /Koleksiyonlar/ }).getByRole("status");

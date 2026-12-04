@@ -63,7 +63,7 @@ test("a Brand has no logo until one is uploaded: the storefront looks as before"
 });
 
 test("a logo is uploaded in the dialog, processed, and shown in the list", async ({ page }) => {
-  await page.goto("/admin/brands");
+  await page.goto("/admin/brands?size=100");
   await rowMenu(page, seeded.brand, "Düzenle");
   await pick(page, logo());
   await save(page);
@@ -90,7 +90,7 @@ test("the storefront shows the logo beside the Brand name, on the product page a
 });
 
 test("a wrong file is refused in the dialog and nothing changes", async ({ page }) => {
-  await page.goto("/admin/brands");
+  await page.goto("/admin/brands?size=100");
   await rowMenu(page, seeded.brand, "Düzenle");
   await pick(page, {
     name: "logo.svg",
@@ -105,7 +105,7 @@ test("a wrong file is refused in the dialog and nothing changes", async ({ page 
 });
 
 test("a too-small logo is refused by the server; the Brand stays saved", async ({ page }) => {
-  await page.goto("/admin/brands");
+  await page.goto("/admin/brands?size=100");
   await page.getByRole("button", { name: "Yeni marka", exact: true }).click();
   await dialog(page).getByLabel("Ad").fill(created);
   await pick(page, { name: "kucuk.png", mimeType: "image/png", buffer: solidPng(100, 100, [0, 0, 0]) });
@@ -116,7 +116,7 @@ test("a too-small logo is refused by the server; the Brand stays saved", async (
 });
 
 test("a logo can be added later to a Brand whose first upload failed", async ({ page }) => {
-  await page.goto("/admin/brands");
+  await page.goto("/admin/brands?size=100");
   await rowMenu(page, created, "Düzenle");
   await pick(page, logo([30, 30, 200]));
   await save(page);
@@ -126,7 +126,7 @@ test("a logo can be added later to a Brand whose first upload failed", async ({ 
 });
 
 test("a new Brand is created with its logo in one Save", async ({ page }) => {
-  await page.goto("/admin/brands");
+  await page.goto("/admin/brands?size=100");
   await page.getByRole("button", { name: "Yeni marka", exact: true }).click();
   await dialog(page).getByLabel("Ad").fill(createdWithLogo);
   await pick(page, logo());
@@ -140,7 +140,7 @@ test("a new Brand is created with its logo in one Save", async ({ page }) => {
 });
 
 test("removing the logo brings the storefront back to the plain name", async ({ page }) => {
-  await page.goto("/admin/brands");
+  await page.goto("/admin/brands?size=100");
   await rowMenu(page, seeded.brand, "Düzenle");
   await dialog(page).getByRole("button", { name: "Kaldır" }).click();
   await save(page);
