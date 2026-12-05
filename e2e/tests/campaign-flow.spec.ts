@@ -1,5 +1,6 @@
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import { useStaffLogin } from "../support/auth";
+import { rowMenu } from "../support/row-menu";
 import { resetCheckoutRateLimit, type Seed, seedShop, seedVoucher } from "../support/seed";
 import { addToBasket, applyVoucher, checkoutAndPlace } from "../support/storefront";
 
@@ -124,7 +125,7 @@ test("a Voucher comes off the Campaign price", async ({ page, browser, baseURL }
 test("deactivating the Campaign puts the Shelf price back", async ({ page }) => {
   await page.goto("/admin/campaigns");
   const row = page.getByRole("row", { name: new RegExp(campaign) });
-  await row.getByRole("button", { name: "Kapat" }).click();
+  await rowMenu(page, campaign, "Kapat");
   await expect(page.getByText("Kampanya kapatıldı.")).toBeVisible();
   await expect(row.getByText("Kapalı")).toBeVisible();
 

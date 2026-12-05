@@ -1,6 +1,7 @@
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import { useStaffLogin } from "../support/auth";
 import { resetCheckoutRateLimit, type Seed, seedShop, seedVoucher } from "../support/seed";
+import { rowMenu } from "../support/row-menu";
 import { runDjangoScript } from "../support/stack";
 import { addToBasket, applyVoucher, checkoutAndPlace } from "../support/storefront";
 
@@ -50,7 +51,7 @@ async function openBasketTab(page: Page) {
 
 async function editBasketCampaign(page: Page) {
   await openBasketTab(page);
-  await page.getByRole("link", { name: `${basket} düzenle` }).click();
+  await rowMenu(page, basket, "Düzenle");
   await expect(page.getByLabel("Kampanya adı")).toHaveValue(basket);
 }
 
@@ -76,7 +77,7 @@ test("a whole-store Campaign needs no target and prices every product", async ({
 
   // Switched off again so the other tests see the Shelf price.
   await page.goto("/admin/campaigns");
-  await row.getByRole("button", { name: "Kapat" }).click();
+  await rowMenu(page, storeWide, "Kapat");
   await expect(page.getByText("Kampanya kapatıldı.")).toBeVisible();
   await page.goto("/ara");
   await expect(card(page).getByText("₺100,00")).toBeVisible();
@@ -223,7 +224,7 @@ test("a Basket Campaign an Order used can be closed but not deleted", async ({
   baseURL,
 }) => {
   await openBasketTab(page);
-  await page.getByRole("button", { name: `${basket} sil` }).click();
+  await rowMenu(page, basket, "Sil");
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "Sil", exact: true }).click();
   await expect(dialog).toContainText("siparişte kullanıldı"); // refused, with the way out

@@ -114,7 +114,7 @@ test.describe("Owner", () => {
 
   test("a Product is deleted from the list", async ({ page }) => {
     await page.goto(`/admin/products?q=${encodeURIComponent(n.product)}`);
-    await del(page, n.product).click();
+    await rowMenu(page, n.product, "Sil");
     await expect(dialog(page)).toContainText(n.product);
     await confirm(page);
     await expect(page.getByText("Ürün silindi.")).toBeVisible();
