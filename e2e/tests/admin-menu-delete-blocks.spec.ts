@@ -90,7 +90,7 @@ test.describe("Owner", () => {
   });
 
   test("a Brand in a Menu is refused until its Menu item is removed", async ({ page }) => {
-    await page.goto("/admin/brands");
+    await page.goto("/admin/brands?size=100");
     await rowMenu(page, n.brand, "Sil");
     await expect(dialog(page)).toContainText("1 menü öğesi");
     await confirm(page);

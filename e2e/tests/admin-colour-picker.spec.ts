@@ -12,7 +12,7 @@ test.describe("Staff with manage_colours", () => {
   test("picking and typing write the same #RRGGBB, and an invalid code is not saved", async ({
     page,
   }) => {
-    await page.goto("/admin/colours");
+    await page.goto("/admin/colours?size=100");
     await page.getByRole("button", { name: "Yeni renk" }).click();
     const dialog = page.getByRole("dialog");
     const picker = dialog.getByLabel("Renk seç");

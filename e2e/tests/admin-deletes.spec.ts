@@ -8,6 +8,7 @@ const run = Date.now().toString(36);
 const n = {
   brandUsed: `Marka Dolu ${run}`,
   brandFree: `Marka Boş ${run}`,
+  brandBatch: `Marka Toplu ${run}`,
   supplierFree: `Tedarikçi Boş ${run}`,
   colourUsed: `Renk Dolu ${run}`,
   colourFree: `Renk Boş ${run}`,
@@ -24,6 +25,7 @@ cls = ProductClass.objects.get(name="Giyim")
 category = catalog.create_category("E2E Sil ${run}")
 brand = catalog.create_brand(${JSON.stringify(n.brandUsed)})
 catalog.create_brand(${JSON.stringify(n.brandFree)})
+catalog.create_brand(${JSON.stringify(n.brandBatch)})
 catalog.create_supplier(${JSON.stringify(n.supplierFree)}, "S${run}")
 used = catalog.create_colour(${JSON.stringify(n.colourUsed)}, "#112233")
 catalog.create_colour(${JSON.stringify(n.colourFree)}, "#445566")
@@ -56,7 +58,7 @@ test.describe("Owner", () => {
   useStaffLogin(OWNER, seed);
 
   test("a Brand in use is refused with the reason, a free one is deleted", async ({ page }) => {
-    await page.goto("/admin/brands");
+    await page.goto("/admin/brands?size=100");
     await rowMenu(page, n.brandUsed, "Sil");
     await confirm(page);
     await expect(dialog(page).getByRole("alert")).toContainText("ürün");
@@ -69,15 +71,35 @@ test.describe("Owner", () => {
     await expect(page.getByText(n.brandFree)).toHaveCount(0);
   });
 
+  // A batch delete applies per Brand (store-backend ADR 0015).
+  test("a batch delete refuses the Brand in use and deletes the free one", async ({ page }) => {
+    await page.goto("/admin/brands?size=100");
+    const used = page.getByLabel(`${n.brandUsed} seç`, { exact: true });
+    await used.check();
+    await page.getByLabel(`${n.brandBatch} seç`, { exact: true }).check();
+    await page.getByRole("button", { name: "Sil (2)", exact: true }).click();
+    await expect(dialog(page)).toContainText("2 marka kalıcı olarak silinsin mi?");
+    await dialog(page).getByRole("button", { name: "Onayla" }).click();
+
+    await expect(page.getByText("1 marka silindi. 1 marka başarısız.")).toBeVisible();
+    // The reason is on the line under the refused Brand's row.
+    await expect(page.locator("tr", { hasText: n.brandUsed }).locator("+ tr")).toHaveText(
+      "Bu markayı 1 ürün kullanıyor; silinemez.",
+    );
+    await expect(used).toBeChecked();
+    await expect(page.getByText("1 marka seçili")).toBeVisible();
+    await expect(page.getByText(n.brandBatch)).toHaveCount(0);
+  });
+
   test("a Supplier is deleted", async ({ page }) => {
-    await page.goto("/admin/suppliers");
+    await page.goto("/admin/suppliers?size=100");
     await rowMenu(page, n.supplierFree, "Sil");
     await confirm(page);
     await expect(page.getByText(n.supplierFree)).toHaveCount(0);
   });
 
   test("a Colour in use offers Pasifleştir; a free one is deleted", async ({ page }) => {
-    await page.goto("/admin/colours");
+    await page.goto("/admin/colours?size=100");
     await rowMenu(page, n.colourUsed, "Sil");
     await confirm(page);
     await expect(dialog(page).getByRole("alert")).toBeVisible();

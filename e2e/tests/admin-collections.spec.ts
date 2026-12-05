@@ -114,7 +114,7 @@ test("Staff create a draft, add a Product and submit it for approval", async ({ 
 
 test("the Owner approves it, and it is on the Storefront", async ({ browser, baseURL }) => {
   const { page, close } = await as(browser, baseURL, ownerState);
-  await page.goto("/admin/collections?status=pending_approval");
+  await page.goto("/admin/collections?status=pending_approval&size=100");
   await page.getByRole("link", { name: n.name }).first().click();
   await expect(page.getByRole("button", { name: "Reddet" })).toBeVisible();
   await page.getByRole("button", { name: "Onayla" }).click();
@@ -185,7 +185,10 @@ test("the Owner deletes it and it leaves the list", async ({ browser, baseURL })
   await page.goto(url);
   await page.getByRole("button", { name: "Sil", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Sil", exact: true }).click();
-  await expect(page).toHaveURL(/\/admin\/collections\/?$/);
+  await expect(page).toHaveURL(/\/admin\/collections\/?(\?|$)/);
+  // The whole list: the Collection could be missing from the first page without being gone.
+  await page.goto("/admin/collections?size=100");
+  await expect(page.getByRole("button", { name: "Yeni koleksiyon" })).toBeVisible();
   await expect(page.getByRole("link", { name: n.name })).toHaveCount(0);
   await close();
 });
