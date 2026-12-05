@@ -55,9 +55,12 @@ test("the voucher list is paged, newest first, and the page lives in the URL", a
   const oldest = codes[0] as string;
   await expect(page.getByRole("row", { name: new RegExp(newest) })).toBeVisible();
   await expect(page.getByRole("row", { name: new RegExp(oldest) })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Önceki" })).toBeDisabled();
+  // The pager is drawn above the table and again below it.
+  const pager = (place: string) => page.getByRole("navigation", { name: `Sayfalama, ${place}` });
+  await expect(pager("üstte").getByRole("button", { name: "Önceki" })).toBeDisabled();
+  await expect(pager("altta").getByRole("button", { name: "Önceki" })).toBeDisabled();
 
-  await page.getByRole("button", { name: "Sonraki" }).click();
+  await pager("üstte").getByRole("button", { name: "Sonraki" }).click();
   await expect(page).toHaveURL(/page=2/);
   await expect(page.getByRole("row", { name: new RegExp(oldest) })).toBeVisible();
   await expect(page.getByRole("row", { name: new RegExp(newest) })).toHaveCount(0);
