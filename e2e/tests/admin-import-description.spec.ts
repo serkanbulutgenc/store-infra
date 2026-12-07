@@ -24,9 +24,9 @@ const title = () => `E2E Ithal ${seed.run}`;
 /** One Product with two variants (S, M); only the Description differs between files. */
 function csv(description: string): Buffer {
   const quoted = `"${description.replace(/"/g, '""')}"`;
-  const head = "product_name,category,brand,supplier,product_class,colour,size,sku,shelf_price_try,kdv_class,quantity,notes,description";
+  const head = "product_name,category,brand,product_class,colour,size,sku,shelf_price_try,kdv_class,quantity,notes,description";
   const row = (size: string) =>
-    `${title()},E2E Ithal ${seed.run},,,Giyim,${seed.colour},${size},,150.00,,4,,${quoted}`;
+    `${title()},E2E Ithal ${seed.run},,Giyim,${seed.colour},${size},,150.00,,4,,${quoted}`;
   return Buffer.from(`${head}\n${row("S")}\n${row("M")}\n`);
 }
 

@@ -3,13 +3,12 @@ import { useStaffLogin } from "../support/auth";
 import { runDjangoScript } from "../support/stack";
 import { rowMenu } from "../support/row-menu";
 
-// Ticket 73: the shared delete dialog on Brands, Suppliers, Colours, Products and Variants.
+// Ticket 73: the shared delete dialog on Brands, Colours, Products and Variants.
 const run = Date.now().toString(36);
 const n = {
   brandUsed: `Marka Dolu ${run}`,
   brandFree: `Marka Boş ${run}`,
   brandBatch: `Marka Toplu ${run}`,
-  supplierFree: `Tedarikçi Boş ${run}`,
   colourUsed: `Renk Dolu ${run}`,
   colourFree: `Renk Boş ${run}`,
   product: `Ürün Silinecek ${run}`,
@@ -26,7 +25,6 @@ category = catalog.create_category("E2E Sil ${run}")
 brand = catalog.create_brand(${JSON.stringify(n.brandUsed)})
 catalog.create_brand(${JSON.stringify(n.brandFree)})
 catalog.create_brand(${JSON.stringify(n.brandBatch)})
-catalog.create_supplier(${JSON.stringify(n.supplierFree)}, "S${run}")
 used = catalog.create_colour(${JSON.stringify(n.colourUsed)}, "#112233")
 catalog.create_colour(${JSON.stringify(n.colourFree)}, "#445566")
 kept = catalog.create_product(title=${JSON.stringify(n.productKept)}, product_class=cls,
@@ -43,7 +41,6 @@ print("SEEDED")
 const OWNER = [
   "delete_catalogue",
   "manage_brands",
-  "manage_suppliers",
   "manage_colours",
   "manage_products",
   "archive_products",
@@ -91,13 +88,6 @@ test.describe("Owner", () => {
     await expect(page.getByText(n.brandBatch)).toHaveCount(0);
   });
 
-  test("a Supplier is deleted", async ({ page }) => {
-    await page.goto("/admin/suppliers?size=100");
-    await rowMenu(page, n.supplierFree, "Sil");
-    await confirm(page);
-    await expect(page.getByText(n.supplierFree)).toHaveCount(0);
-  });
-
   test("a Colour in use offers Pasifleştir; a free one is deleted", async ({ page }) => {
     await page.goto("/admin/colours?size=100");
     await rowMenu(page, n.colourUsed, "Sil");
@@ -133,10 +123,10 @@ test.describe("Owner", () => {
 });
 
 test.describe("Staff", () => {
-  useStaffLogin(["manage_brands", "manage_suppliers", "manage_colours", "manage_products"]);
+  useStaffLogin(["manage_brands", "manage_colours", "manage_products"]);
 
   test("have no delete buttons", async ({ page }) => {
-    for (const path of ["/admin/brands", "/admin/suppliers", "/admin/colours", "/admin/products"]) {
+    for (const path of ["/admin/brands", "/admin/colours", "/admin/products"]) {
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       await expect(page.getByRole("button", { name: /^.* sil$/ })).toHaveCount(0);
