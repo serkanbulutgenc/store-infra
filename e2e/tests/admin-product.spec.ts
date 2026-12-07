@@ -2,7 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { tab, useStaffLogin } from "../support/auth";
 import { seedProduct } from "../support/seed";
 
-// The product editor as tabs, as a Staff user (cost price and Supplier are Owner-only).
+// The product editor as tabs, as a Staff user (the cost price is Owner-only).
 test.describe.configure({ mode: "serial" });
 
 let product: { id: number; title: string };
@@ -25,12 +25,11 @@ test("the editor has Genel, Fiyat, Varyantlar and Fotoğraflar tabs", async ({ p
   await expect(page.getByLabel("Ürün adı")).toHaveValue(product.title);
 });
 
-test("Staff do not see the cost price or the Supplier", async ({ page }) => {
+test("Staff do not see the cost price", async ({ page }) => {
   await openEditor(page);
   await tab(page, "Fiyat").click();
   await expect(page.getByLabel("Satış fiyatı (KDV dahil)")).toBeVisible();
   await expect(page.getByLabel("Alış fiyatı")).toHaveCount(0);
-  await expect(page.getByLabel("Tedarikçi", { exact: true })).toHaveCount(0);
 });
 
 test("unsaved changes survive tab switches and save in one request", async ({ page }) => {
