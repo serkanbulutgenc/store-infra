@@ -821,6 +821,77 @@ print("SEEDED")
   return { owner, colour, run };
 }
 
+export type XmlImportSeed = {
+  owner: { email: string; password: string };
+  run: string;
+  category: string; // the Category the file's category is matched to
+  colour: string; // the Colour the file's colour is matched to
+};
+
+/** An Owner, one Category and one Colour for the XML import journey. The file's own names differ. */
+export function seedXmlImportShop(): XmlImportSeed {
+  const run = Date.now().toString(36);
+  const owner = {
+    email: `e2e-xml-owner-${run}@example.com`,
+    password: `${randomBytes(12).toString("hex")}-Aa1!`,
+  };
+  const category = `E2E XML Kat ${run}`;
+  const colour = `Lacivert ${run}`;
+  const out = runDjangoScript(`
+from allauth.account.models import EmailAddress
+from django.contrib.auth.models import Group
+from store_backend.services import catalog
+from store_backend.users.models import User
+
+owner = User(email=${JSON.stringify(owner.email)}, is_staff=True)
+owner.set_password(${JSON.stringify(owner.password)})
+owner.save()
+owner.groups.add(Group.objects.get(name="Owner"))
+EmailAddress.objects.create(user=owner, email=owner.email, verified=True, primary=True)
+catalog.create_category(${JSON.stringify(category)})
+catalog.create_colour(${JSON.stringify(colour)}, "#223366")
+print("SEEDED")
+`);
+  if (!out.includes("SEEDED")) throw new Error(`seeding failed (see api container logs for the traceback):\n${out}`);
+  return { owner, run, category, colour };
+}
+
+/** What the database holds for the imported Product with this title, or null when there is none. */
+export function importedProduct(title: string): {
+  public: boolean;
+  shelf: string;
+  cost: string;
+  title: string;
+  variants: number;
+} | null {
+  const out = runDjangoScript(`
+import json
+from oscar.apps.catalogue.models import Product
+p = Product.objects.filter(title__startswith=${JSON.stringify(title)}).first()
+print("PRODUCT " + json.dumps(None if p is None else {
+    "public": p.is_public, "shelf": str(p.profile.shelf_price), "cost": str(p.profile.cost_price),
+    "title": p.title, "variants": p.children.count(),
+}))
+`);
+  const match = out.match(/PRODUCT (.*)/);
+  if (!match?.[1]) throw new Error(`could not read the product:\n${out}`);
+  return JSON.parse(match[1]);
+}
+
+/** Remove what the XML import journey made: its sources (and their runs) and imported Products. */
+export function cleanXmlImport(run: string): void {
+  runDjangoScript(`
+from oscar.apps.catalogue.models import Product
+from store_backend.catalog.models import ImportSource
+
+ImportSource.objects.filter(name__contains=${JSON.stringify(run)}).delete()
+for p in Product.objects.filter(title__contains=${JSON.stringify(run)}, structure="parent"):
+    p.children.all().delete()
+    p.delete()
+print("CLEANED")
+`);
+}
+
 /** The stored Description (Markdown) of the Product with this title, read from the database. */
 export function descriptionOf(title: string): string {
   const out = runDjangoScript(`
