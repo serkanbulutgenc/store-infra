@@ -869,7 +869,7 @@ import json
 from oscar.apps.catalogue.models import Product
 p = Product.objects.filter(title__startswith=${JSON.stringify(title)}).first()
 print("PRODUCT " + json.dumps(None if p is None else {
-    "public": p.is_public, "shelf": str(p.shelf_price), "cost": str(p.cost_price),
+    "public": p.is_public, "shelf": str(p.profile.shelf_price), "cost": str(p.profile.cost_price),
     "title": p.title, "variants": p.children.count(),
 }))
 `);

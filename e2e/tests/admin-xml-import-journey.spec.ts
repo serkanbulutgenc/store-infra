@@ -103,7 +103,7 @@ test("a ticked item is imported as a draft; the other is left alone", async ({ p
   await expect(page.getByRole("status").filter({ hasText: "Bitti." })).toBeVisible({
     timeout: 30_000,
   });
-  await expect(page.getByText("Taslak olarak açıldı")).toBeVisible();
+  await expect(page.getByText("Taslak olarak açıldı", { exact: true })).toBeVisible();
 
   expect(importedProduct(base())).toEqual({
     public: false,
@@ -118,7 +118,7 @@ test("a ticked item is imported as a draft; the other is left alone", async ({ p
 test("a changed file updates only the allowed fields", async ({ page }) => {
   await openImport(page);
   await importFile(page, `${base()} (yeni ad)`, "80.00");
-  await expect(page.getByText("Güncellendi").first()).toBeVisible();
+  await expect(page.getByText("Güncellendi", { exact: true })).toBeVisible();
   // Cost price is allowed by default: it follows the file. The selling price and title are not.
   expect(importedProduct(base())).toMatchObject({ cost: "80.00", shelf: "100.00", title: base() });
 });
