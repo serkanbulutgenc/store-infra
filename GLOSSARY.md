@@ -37,6 +37,10 @@ A thing the store sells, shown on a listing card and a detail page.
 One purchasable combination of a Product's Colour and Size, with its own stock. A Shopper always adds a Variant to the basket, never a Product.
 _Avoid_: SKU, option
 
+**Own brand**:
+A Brand marked as the shop's own label. Its Variants need no barcode, so the Google feed screen does not flag them for lacking one.
+_Avoid_: private label, house brand
+
 **Colour**:
 A Product's colour choice. Each Colour has its own Sizes and, optionally, its own Photos.
 _Avoid_: Color
