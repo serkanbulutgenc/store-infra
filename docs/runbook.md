@@ -16,7 +16,41 @@ One VPS (2 vCPU, 8 GB recommended minimum, 40 GB SSD, EU region) running this Co
 
 ## DNS
 
-TODO: A/AAAA record for the public domain pointing at the VPS; TTL to lower before a cutover; `www` redirect decision.
+The public domain is `auraagiyim.com`. `www.auraagiyim.com` redirects to it (see "Public domain").
+
+TODO: the A/AAAA record values and the TTL to lower before a cutover.
+
+## Public domain
+
+The public address is `https://auraagiyim.com`. To move the shop to a domain (this one or a later one), change every item below.
+
+**Before releasing a version with the address check.** `env/web.env` must have `SITE_URL`, and neither `STOREFRONT_URL` nor `DJANGO_FRONTEND_ORIGIN` in `env/django.env` may be `http` or `localhost`. Otherwise the backend stops the deploy at the migration step, and a web server that will not start rolls the release back. Any public `https` domain passes, so the values can name the old domain until DNS is switched.
+
+1. **DNS.** Point A/AAAA records for the domain and for `www` at the server. Lower the TTL a day before.
+2. **Mail DNS.** Publish SPF, DKIM and DMARC for the domain with your SMTP provider (sections below). Until then set `DJANGO_DEFAULT_FROM_EMAIL` to an address the provider already allows: unset, the shop sends as `noreply@auraagiyim.com`.
+3. **Certificate and proxy.** With this stack's Caddy facing the internet, set `SITE_ADDRESS` in `.env` and add the `www` redirect block to `caddy/Caddyfile`. Behind an existing Caddy, leave `SITE_ADDRESS=:80` and change the proxy's own site blocks:
+
+   ```
+   www.auraagiyim.com {
+   	redir https://auraagiyim.com{uri} permanent
+   }
+   ```
+
+4. **`env/django.env`.**
+
+   | Setting | Value |
+   |---|---|
+   | `STOREFRONT_URL` | `https://auraagiyim.com` (links in emails and the Product feed) |
+   | `DJANGO_FRONTEND_ORIGIN` | delete the line: it follows `STOREFRONT_URL`. If kept, it must be the same address |
+   | `DJANGO_ALLOWED_HOSTS` | `auraagiyim.com,api` (`api` stays) |
+   | `DJANGO_DEFAULT_FROM_EMAIL`, `DJANGO_SERVER_EMAIL` | update if set and they name the old domain |
+   | `DJANGO_EMAIL_SUBJECT_PREFIX` | update if set and it names the old shop name |
+
+5. **`env/web.env`.** `SITE_URL=https://auraagiyim.com`.
+6. **Apply.** `docker compose up -d` recreates the services whose settings changed (a plain `restart` does not reread env files). Reload the proxy if you changed it.
+7. **Site record.** The shop's name and domain in the database (used by account emails) are set by a migration, run by `scripts/deploy.sh`. A later domain needs a new migration in `store-backend`.
+8. **Outside the server.** Point the external uptime checks at the new domain, and update the address wherever it was registered (Search Console, Merchant Center).
+9. **Check.** Open `https://auraagiyim.com/sitemap.xml` and the Product feed and confirm every link starts with the new domain; send a password reset to yourself and open its link. Signed-in customers must sign in again, since cookies belong to the old domain.
 
 ## SPF
 
@@ -315,13 +349,13 @@ COMPOSE_FILE=compose.yaml:compose.proxy.yaml   # so plain `docker compose` match
 `scripts/deploy.sh`, `backup.sh` and `alerts-check.sh` add `compose.proxy.yaml` by themselves when `PROXY_NETWORK` is set. This stack's Caddy serves plain HTTP; the proxy owns the certificate. Add a block to the proxy's Caddyfile and reload it (`docker exec <proxy> caddy reload --config /etc/caddy/Caddyfile`):
 
 ```
-shop.example.com {
+auraagiyim.com {
 	encode zstd gzip
 	reverse_proxy store-caddy:80
 }
 ```
 
-The store's Caddy is reachable on that network as `store-caddy` (an alias, because a proxy's own service is usually called `caddy` too). Set `SITE_URL=https://shop.example.com` in `env/web.env` (canonicals and the sitemap use it), and make the allowed hosts and CSRF origins in `env/django.env` match the public hostname. The store's Caddyfile trusts `X-Forwarded-*` from private addresses, so the real client address and `https` scheme reach the app. `scripts/check-ports.sh` does not apply here; `docker compose ps` should show no published ports.
+The store's Caddy is reachable on that network as `store-caddy` (an alias, because a proxy's own service is usually called `caddy` too). Set the public address in `env/web.env` and `env/django.env` (see "Public domain"). The store's Caddyfile trusts `X-Forwarded-*` from private addresses, so the real client address and `https` scheme reach the app. `scripts/check-ports.sh` does not apply here; `docker compose ps` should show no published ports.
 
 ## Server baseline
 
