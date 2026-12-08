@@ -122,22 +122,35 @@ test.describe("Owner", () => {
   });
 });
 
+/** One row on each list, so the Staff checks do not lean on the Owner's tests. */
+function seedForStaff() {
+  const out = runDjangoScript(`
+from oscar.apps.catalogue.models import ProductClass
+from store_backend.services import catalog
+
+catalog.create_brand("Marka Personel ${run}")
+catalog.create_colour("Renk Personel ${run}", "#778899")
+catalog.create_product(title="Ürün Personel ${run}",
+    product_class=ProductClass.objects.get(name="Giyim"),
+    category=catalog.create_category("E2E Personel ${run}"), shelf_price="100.00")
+print("SEEDED")
+`);
+  if (!out.includes("SEEDED")) throw new Error(out);
+}
+
 test.describe("Staff", () => {
-  useStaffLogin(["manage_brands", "manage_colours", "manage_products"]);
+  useStaffLogin(["manage_brands", "manage_colours", "manage_products"], seedForStaff);
 
   test("have no delete buttons", async ({ page }) => {
     for (const path of ["/admin/brands", "/admin/colours", "/admin/products"]) {
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       await expect(page.getByRole("button", { name: /^.* sil$/ })).toHaveCount(0);
-      // The reference screens keep "Sil" in each row's menu.
-      const menu = page.getByRole("button", { name: /işlemleri$/ }).first();
-      if (path !== "/admin/products" && (await menu.count())) {
-        await menu.click();
-        await expect(page.getByRole("menuitem", { name: "Düzenle" })).toBeVisible();
-        await expect(page.getByRole("menuitem", { name: "Sil" })).toHaveCount(0);
-        await page.keyboard.press("Escape");
-      }
+      // Every list keeps "Sil" in the row's menu. Wait for a row: counting would not.
+      await page.getByRole("button", { name: /işlemleri$/ }).first().click();
+      await expect(page.getByRole("menuitem").first()).toBeVisible();
+      await expect(page.getByRole("menuitem", { name: "Sil", exact: true })).toHaveCount(0);
+      await page.keyboard.press("Escape");
     }
   });
 });
