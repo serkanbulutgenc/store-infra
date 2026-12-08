@@ -4,7 +4,7 @@ Use the Dashboard bulk import (Owner only): **Dashboard, Katalog, İçe aktar**.
 
 ## Columns
 
-Required: `product_name`, `category`, `product_class`, `colour`, `size`, `shelf_price_try`, `quantity`. Optional: `brand`, `sku`, `kdv_class`, `description`, `notes`. The file is UTF-8 CSV (comma, semicolon or tab separated); an Excel "CSV UTF-8" export works. Prices may be `199.90` or `199,90`.
+Required: `product_name`, `category`, `product_class`, `colour`, `size`, `shelf_price_try`, `quantity`. Optional: `brand`, `sku`, `kdv_class`, `description`, `fit_note`, `notes`. The file is UTF-8 CSV (comma, semicolon or tab separated); an Excel "CSV UTF-8" export works. Prices may be `199.90` or `199,90`.
 
 | Column | Meaning |
 |---|---|
@@ -18,7 +18,8 @@ Required: `product_name`, `category`, `product_class`, `colour`, `size`, `shelf_
 | `brand` | Created on confirm if missing. |
 | `sku` | Optional. Matches an existing variant by SKU; empty means match by product name, colour and size, and a new variant gets a generated SKU. |
 | `kdv_class` | Empty uses the class default. A percentage (`20`) overrides it for the product (accessories). |
-| `description` | The product's Açıklama, in Markdown (bold, lists, links, tables), at most 5000 characters. Rows of one product may repeat it; the first non-empty one is used. Without this column, existing descriptions are left alone; with it, a product whose rows are all empty gets its description cleared. Put cells that contain line breaks in quotes. |
+| `description` | The product's Açıklama, in Markdown (bold, lists, links, tables), at most 5000 characters. Rows of one product may repeat it or leave it empty; two different texts are a row error. A missing column or empty cells never clear an existing description: edit it in the Dashboard instead. Put cells that contain line breaks in quotes. |
+| `fit_note` | The product's one-line fit note (Kalıp notu), at most 120 characters. Rows of one product may repeat it or leave it empty; two different texts are a row error. Empty leaves the existing note as it is. |
 | `notes` | Ignored. So is the `supplier` column of older files: the shop no longer records Suppliers. |
 
 ## Steps
