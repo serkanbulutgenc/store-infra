@@ -75,7 +75,7 @@ print("CLEANED")
 
 /** The link of the feed item whose size is `size` for the seeded Product. */
 function feedLink(size: string): string {
-  const items = feed.split("<item>").filter((i) => i.includes(`<g:title>${title}</g:title>`));
+  const items = feed.split("<item>").filter((i) => i.includes(`<g:title>${title}`));
   const item = items.find((i) => i.includes(`<g:size>${size}</g:size>`));
   if (!item) throw new Error(`no feed item for size ${size}`);
   const link = item.match(/<g:link>([^<]+)<\/g:link>/)?.[1];

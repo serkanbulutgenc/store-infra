@@ -4,6 +4,7 @@ import { runDjangoScript } from "../support/stack";
 // The listing shows 24 products per page; 30 products make exactly two pages.
 const COUNT = 30;
 const PAGE_SIZE = 24;
+const LAST_PAGE_COUNT = COUNT - PAGE_SIZE;
 const run = Date.now().toString(36);
 const categoryName = `Kaydırma ${run}`;
 const title = (i: number) => `Ürün ${run} ${String(i).padStart(2, "0")}`;
@@ -69,7 +70,8 @@ test("scrolling to the end loads the next page and ends with a message", async (
   await scrollToEnd(page);
   await expect(cards(page)).toHaveCount(COUNT);
   await expect(page).toHaveURL(/page=2/);
-  await expect(showing(page)).toHaveText(`${COUNT} / ${COUNT} ürün gösteriliyor`);
+  // Scrolling grows the list from page 1, so the first product shown is still number 1.
+  await expect(showing(page)).toHaveText(`1-${COUNT} / ${COUNT} ürün gösteriliyor`);
   await expect(page.getByText("Tüm ürünleri gördünüz.")).toBeVisible();
   await expect(page.getByRole("link", { name: "Daha fazla göster" })).toHaveCount(0);
 });
@@ -81,16 +83,31 @@ test("the load-more control is a crawlable rel=next link to the next page", asyn
   await expect(next).toHaveAttribute("href", /page=2/);
 });
 
-test("a deep link renders every page up to it", async ({ page }) => {
+test("a deep link opens that page alone, with a link to the previous one", async ({ page }) => {
   await page.goto(`/kategori/${slug}?page=2`);
-  await expect(cards(page)).toHaveCount(COUNT);
+  // `?page=N` is page N and nothing before it, so each page has its own address.
+  await expect(cards(page)).toHaveCount(LAST_PAGE_COUNT);
+  // Newest first: page 1 holds products 30 down to 7, page 2 the oldest six.
+  await expect(cards(page).first()).toHaveText(title(LAST_PAGE_COUNT));
+  await expect(showing(page)).toHaveText(
+    `${PAGE_SIZE + 1}-${COUNT} / ${COUNT} ürün gösteriliyor`,
+  );
+  const prev = page.getByRole("link", { name: "Önceki sayfa" });
+  await expect(prev).toHaveAttribute("rel", "prev");
+  // The previous page of page 2 is page 1: the bare address.
+  await expect(prev).toHaveAttribute("href", new RegExp(`/kategori/${slug}$`));
+
+  await prev.click();
+  await expect(page).not.toHaveURL(/page=/);
+  await expect(cards(page)).toHaveCount(PAGE_SIZE);
+  await expect(page.getByRole("link", { name: "Önceki sayfa" })).toHaveCount(0);
 });
 
 test("sorting reorders from the first page and resets how far you had scrolled", async ({
   page,
 }) => {
   await page.goto(`/kategori/${slug}?page=2`);
-  await expect(cards(page)).toHaveCount(COUNT);
+  await expect(cards(page)).toHaveCount(LAST_PAGE_COUNT);
 
   // The page is server-rendered; retry until hydration has attached the select's handler.
   await expect(async () => {
