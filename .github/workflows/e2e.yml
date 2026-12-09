@@ -17,7 +17,8 @@ env:
 
 jobs:
   smoke:
-    runs-on: ubuntu-latest
+    # Not ubuntu-latest: on 26.04 Playwright's --with-deps cannot find its font packages.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
