@@ -29,6 +29,7 @@ Go-live is blocked until every box is ticked and one restore drill is logged in 
 | 5b | SPF, DKIM, DMARC set on the shop domain (see runbook) | | | |
 | 5c | DNS owned by the Owner | | | |
 | 5d | Sitemap submitted in Google Search Console | | | |
+| 5e | On the live domain: `curl -s https://auraagiyim.com/feeds/google.xml` and `/sitemap.xml` show `auraagiyim.com` addresses only (no `localhost`); one numbered-size feed link opens on that size with its price (what `e2e/tests/seo-crawler.spec.ts` checks on the dev stack; see store-infra#302) | | | |
 | 6a | One successful restore drill logged | 2026-11-30 | Owner (Serkan) | [restore-drill-log.md](restore-drill-log.md) |
 | 6b | Owner confirmed the 24-hour loss window | 2026-11-30 | Owner (Serkan) | [decisions.md](decisions.md) |
 | 7 | Existing shop stock loaded into the Dashboard (see [stock-load.md](stock-load.md)) | | | |
