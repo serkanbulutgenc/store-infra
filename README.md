@@ -48,6 +48,10 @@ docker compose -f compose.yaml up -d
 
 `scripts/deploy.sh <tag>` pulls, migrates and restarts; `scripts/deploy.sh --rollback` returns to the previous tags. `scripts/server-baseline.sh` hardens a new VPS and `scripts/check-ports.sh <host>` verifies only 22, 80 and 443 are open. See `docs/runbook.md`.
 
+## Launch tasks
+
+`scripts/launch-303-wizard.sh [before|golive]` walks the Owner through the SEO and Merchant Center launch tasks of store-infra#303: the server env and DNS, the Dashboard content, then, once the domain is live, the live feed and sitemap checks, Search Console and Merchant Center. It asks for no secrets and keeps only non-secret answers in `~/.local/state/store-infra-launch-303.state`. Menu names in Google's pages and in the Dashboard are written from memory and may differ a little.
+
 ## Backups
 
 `scripts/backup.sh` writes encrypted nightly backups of Postgres and the media volume to an off-site rclone remote; `scripts/backup-check.sh` alerts when none succeeded in 26 hours; `scripts/restore.sh` rebuilds a scratch stack from them for the monthly drill. Setup, key handling and the drill log are in `docs/runbook.md`.
