@@ -11,6 +11,8 @@ echo "== alerts (fake docker, notify)"
 scripts/test-alerts.sh
 echo "== stack status (sample compose output)"
 scripts/test-stack-status.sh
+echo "== e2e image check (fake docker)"
+scripts/test-e2e-images.sh
 echo "== compose (placeholder + production)"
 docker compose config -q
 docker compose -f compose.yaml config -q
@@ -25,6 +27,12 @@ echo "== search service (optional, internal, nothing depends on it)"
 python3 scripts/check_search.py \
   <(docker compose --profile errors --profile search -f compose.yaml config --format json) \
   <(COMPOSE_PROFILES= docker compose -f compose.yaml config --format json)
+echo "== published images overlay (no build, same test settings)"
+dev=(-f compose.yaml -f compose.dev.yaml)
+API_IMAGE=example/api:1 WEB_IMAGE=example/web:1 python3 scripts/check_images_overlay.py \
+  <(docker compose "${dev[@]}" config --format json) \
+  <(API_IMAGE=example/api:1 WEB_IMAGE=example/web:1 docker compose "${dev[@]}" -f compose.images.yaml config --format json) \
+  example/api:1 example/web:1
 echo "== caddyfile"
 docker run --rm -e SITE_ADDRESS=example.com -v "$PWD/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2 caddy validate --config /etc/caddy/Caddyfile
 echo OK
