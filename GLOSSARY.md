@@ -102,3 +102,8 @@ _Avoid_: autocomplete, completion, search result (that is the results page)
 **Report**:
 A read-only, Owner-only summary of orders, returns, Campaigns and Vouchers (label "Raporlar"). It never uses visitor tracking.
 _Avoid_: analytics, statistics
+
+### Running installations
+
+**Release**:
+A numbered version of the whole app that an Installation runs and is upgraded to.

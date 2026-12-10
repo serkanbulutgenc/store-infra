@@ -1,0 +1,122 @@
+name: Release
+
+# One numbered Release of the whole app: a tag here whose commit holds release.env, naming the
+# API and web images. That commit is the released `main` commit plus the file, and only the tag
+# reaches it: `main` is not written to. e2e runs against the two images first.
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version bump (the first Release ignores it)
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      api_image:
+        description: API image, sha-<commit> (blank keeps the last Release's)
+        type: string
+      web_image:
+        description: Web image, sha-<commit> (blank keeps the last Release's)
+        type: string
+      withdraws:
+        description: Earlier Releases this one withdraws, e.g. v0.22.0
+        type: string
+      cannot_roll_back:
+        description: This Release cannot be rolled back
+        type: boolean
+        default: false
+      manual_steps:
+        description: Manual steps, separated by |
+        type: string
+      new_env_values:
+        description: New env values, separated by |
+        type: string
+      dry_run:
+        description: Run e2e and show the plan, but tag nothing
+        type: boolean
+        default: false
+
+# One Release at a time, so two runs cannot work out the same number.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      api_image: ${{ steps.plan.outputs.api_image }}
+      web_image: ${{ steps.plan.outputs.web_image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # every tag, with the release files they hold
+
+      - name: Work out the number, release file and notes
+        id: plan
+        env:
+          OWNER: ${{ github.repository_owner }}
+          BUMP: ${{ inputs.bump }}
+          API: ${{ inputs.api_image }}
+          WEB: ${{ inputs.web_image }}
+          WITHDRAWS: ${{ inputs.withdraws }}
+          CANNOT_ROLL_BACK: ${{ inputs.cannot_roll_back }}
+          MANUAL_STEPS: ${{ inputs.manual_steps }}
+          NEW_ENV_VALUES: ${{ inputs.new_env_values }}
+        run: |
+          set -euo pipefail
+          for repo in store-backend store-frontend; do
+            git ls-remote --tags --refs "https://github.com/$OWNER/$repo" | sed 's|.*refs/tags/||'
+          done > "$RUNNER_TEMP/app-tags"
+          python3 scripts/release.py "$RUNNER_TEMP/release" < "$RUNNER_TEMP/app-tags"
+          sed -n 's/^API_IMAGE=/api_image=/p; s/^WEB_IMAGE=/web_image=/p' "$RUNNER_TEMP/release/release.env" >> "$GITHUB_OUTPUT"
+          {
+            echo "## $(cat "$RUNNER_TEMP/release/version")"
+            printf '\n```\n%s\n```\n\n' "$(cat "$RUNNER_TEMP/release/release.env")"
+            cat "$RUNNER_TEMP/release/notes.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+
+  e2e:
+    needs: plan
+    uses: ./.github/workflows/e2e.yml
+    with:
+      api_image: ${{ needs.plan.outputs.api_image }}
+      web_image: ${{ needs.plan.outputs.web_image }}
+
+  tag:
+    needs: [plan, e2e]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+
+      - name: Tag the release file and create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(cat "$RUNNER_TEMP/release/version")
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --detach
+          cp "$RUNNER_TEMP/release/release.env" .
+          git add release.env
+          git commit -m "Release $version"
+          git tag "$version"
+          git push origin "refs/tags/$version"
+          gh release create "$version" --verify-tag --title "$version" --notes-file "$RUNNER_TEMP/release/notes.md"
