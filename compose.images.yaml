@@ -1,0 +1,17 @@
+# Run the dev stack on published images instead of building the app checkouts:
+#   API_IMAGE=... WEB_IMAGE=... docker compose -f compose.yaml -f compose.dev.yaml -f compose.images.yaml up
+# `build: !reset` drops the build instructions, so a missing image fails instead of being built.
+services:
+  web:
+    image: ${WEB_IMAGE:?set WEB_IMAGE to the web image to run}
+    build: !reset null
+
+  api:
+    image: ${API_IMAGE:?set API_IMAGE to the API image to run}
+    build: !reset null
+
+  worker:
+    image: ${API_IMAGE:?set API_IMAGE to the API image to run}
+
+  beat:
+    image: ${API_IMAGE:?set API_IMAGE to the API image to run}

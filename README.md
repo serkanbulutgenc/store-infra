@@ -62,11 +62,11 @@ Backend errors go to Sentry (scrubbed), logs are JSON with rotation, `scripts/al
 
 ## Checks
 
-`scripts/check.sh` runs the deploy-script, backup/restore and stack-status tests (no running stack), validates both Compose configurations, asserts only `caddy` publishes ports, checks that `elasticsearch` is optional, internal and nothing depends on it, and validates the Caddyfile (the last step needs a Docker daemon).
+`scripts/check.sh` runs the deploy-script, backup/restore, stack-status and e2e image-check tests (no running stack), validates both Compose configurations, asserts only `caddy` publishes ports, checks that `elasticsearch` is optional, internal and nothing depends on it, checks that `compose.images.yaml` changes only the app images and their build instructions, and validates the Caddyfile (the last step needs a Docker daemon).
 
 ## End-to-end smoke tests
 
-Playwright tests in `e2e/` run against the real stack (both app images built from the sibling checkouts). The CI job `.github/workflows/e2e.yml` runs on pull requests: it builds the images, runs `up --wait`, asserts every service is up (with the `search` profile on, so `elasticsearch` must be healthy), runs the tests, asserts again, and dumps logs plus the Playwright report on failure.
+Playwright tests in `e2e/` run against the real stack (both app images built from the sibling checkouts, or [two published images](#against-two-published-images)). The CI job `.github/workflows/e2e.yml` runs on pull requests: it builds the images, runs `up --wait`, asserts every service is up (with the `search` profile on, so `elasticsearch` must be healthy), runs the tests, asserts again, and dumps logs plus the Playwright report on failure.
 
 Locally, with the dev stack already up (`docker compose -f compose.yaml -f compose.dev.yaml up -d --wait`):
 
@@ -129,3 +129,25 @@ The Voucher specs (`e2e/tests/vouchers-*.spec.ts`) cover the whole feature again
 To reuse the harness for a new test, add a spec under `e2e/tests/`. `e2e/support/stack.ts` has helpers for running commands in service containers (`execInService`) and for reading endpoints Caddy does not publish (`getFromApiContainer`).
 
 CI notes: `scripts/ci-env.sh` writes throwaway env files with random secrets and switches Search suggestions on. The workflow checks out `store-backend` and `store-frontend` from the same owner; for private repos add a `CHECKOUT_TOKEN` secret with read access.
+
+### Against two published images
+
+Tests chosen images instead of the checkouts; nothing is built. The e2e workflow does the same when it is given `api_image` and `web_image` (Run workflow, or called by another workflow). Both are full references with a pinned tag.
+
+```sh
+scripts/ci-env.sh                 # throwaway env files. It OVERWRITES .env and env/*.env: use a fresh clone
+export API_IMAGE=ghcr.io/serkanbulutgenc/store-backend:sha-<commit>
+export WEB_IMAGE=ghcr.io/serkanbulutgenc/store-frontend:sha-<commit>
+export E2E_COMPOSE_FILES=compose.yaml,compose.dev.yaml,compose.images.yaml
+export COMPOSE_FILE=${E2E_COMPOSE_FILES//,/:}
+export COMPOSE_PROJECT_NAME=store-e2e   # keeps its data apart from the dev stack's
+scripts/e2e-images.sh "$API_IMAGE" "$WEB_IMAGE"
+docker compose up -d --wait postgres redis
+docker compose run --rm --no-deps api python manage.py migrate --noinput
+docker compose up -d --wait
+scripts/assert-stack-up.sh elasticsearch
+(cd e2e && pnpm install && pnpm exec playwright install chromium && pnpm test)
+docker compose down -v
+```
+
+The stack uses ports 8080 and 8025, so stop the dev stack first. The tests are those of your checkout: use the commit that matches the images.

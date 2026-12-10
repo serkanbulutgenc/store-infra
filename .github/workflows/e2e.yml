@@ -4,7 +4,24 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Both can name two published images (full references) to test those instead of building
+  # the app checkouts. Blank builds, as on a pull request.
   workflow_dispatch:
+    inputs:
+      api_image:
+        description: API image, e.g. ghcr.io/<owner>/store-backend:sha-<commit> (blank builds)
+        type: string
+      web_image:
+        description: Web image, e.g. ghcr.io/<owner>/store-frontend:sha-<commit> (blank builds)
+        type: string
+  workflow_call:
+    inputs:
+      api_image:
+        description: API image to test, a full reference with a tag (with web_image; blank builds)
+        type: string
+      web_image:
+        description: Web image to test, a full reference with a tag (with api_image; blank builds)
+        type: string
 
 concurrency:
   group: e2e-${{ github.head_ref || github.run_id }}
@@ -14,6 +31,9 @@ env:
   # Sibling repos are checked out next to store-infra inside the workspace.
   BACKEND_DIR: ../store-backend
   FRONTEND_DIR: ../store-frontend
+  # Empty on pull requests and pushes. Used through env, never pasted into a script.
+  API_IMAGE: ${{ inputs.api_image }}
+  WEB_IMAGE: ${{ inputs.web_image }}
 
 jobs:
   smoke:
@@ -25,40 +45,59 @@ jobs:
         with:
           path: store-infra
 
+      # One list of compose files for every later step: COMPOSE_FILE for `docker compose`,
+      # E2E_COMPOSE_FILES for the tests and scripts/assert-stack-up.sh.
+      - name: Choose built or published images
+        working-directory: store-infra
+        run: |
+          files=compose.yaml,compose.dev.yaml
+          if [ -n "$API_IMAGE$WEB_IMAGE" ]; then files=$files,compose.images.yaml; fi
+          echo "E2E_COMPOSE_FILES=$files" >> "$GITHUB_ENV"
+          echo "COMPOSE_FILE=${files//,/:}" >> "$GITHUB_ENV"
+
+      - name: Pull the published images
+        if: env.API_IMAGE != '' || env.WEB_IMAGE != ''
+        working-directory: store-infra
+        run: scripts/e2e-images.sh "$API_IMAGE" "$WEB_IMAGE"
+
       # Private repos need a token with read access; set the CHECKOUT_TOKEN secret.
       # Pin `ref` to test a specific app commit; default is each repo's default branch.
       - uses: actions/checkout@v4
+        if: env.API_IMAGE == ''
         with:
           repository: ${{ github.repository_owner }}/store-backend
           token: ${{ secrets.CHECKOUT_TOKEN || github.token }}
           path: store-backend
       - uses: actions/checkout@v4
+        if: env.API_IMAGE == ''
         with:
           repository: ${{ github.repository_owner }}/store-frontend
           token: ${{ secrets.CHECKOUT_TOKEN || github.token }}
           path: store-frontend
 
       - uses: docker/setup-buildx-action@v3
+        if: env.API_IMAGE == ''
 
       - name: Generate throwaway env files
         working-directory: store-infra
         run: scripts/ci-env.sh
 
       - name: Build both app images
+        if: env.API_IMAGE == ''
         working-directory: store-infra
-        run: docker compose -f compose.yaml -f compose.dev.yaml build
+        run: docker compose build
 
       # `web` is only healthy once the API can answer, and a fresh database has no tables yet,
       # so migrate before waiting on the whole stack (as scripts/deploy.sh does).
       - name: Start the data services and migrate
         working-directory: store-infra
         run: |
-          docker compose -f compose.yaml -f compose.dev.yaml up -d --wait --wait-timeout 120 postgres redis
-          docker compose -f compose.yaml -f compose.dev.yaml run --rm --no-deps api python manage.py migrate --noinput
+          docker compose up -d --wait --wait-timeout 120 postgres redis
+          docker compose run --rm --no-deps api python manage.py migrate --noinput
 
       - name: Start the stack and wait for healthchecks
         working-directory: store-infra
-        run: docker compose -f compose.yaml -f compose.dev.yaml up -d --wait --wait-timeout 240
+        run: docker compose up -d --wait --wait-timeout 240
 
       - name: Assert every service is up
         working-directory: store-infra
@@ -92,7 +131,7 @@ jobs:
       - name: Dump service logs
         if: failure()
         working-directory: store-infra
-        run: docker compose -f compose.yaml -f compose.dev.yaml logs --no-color --tail 200
+        run: docker compose logs --no-color --tail 200
 
       - name: Upload Playwright report
         if: failure()
@@ -107,4 +146,4 @@ jobs:
       - name: Tear down
         if: always()
         working-directory: store-infra
-        run: docker compose -f compose.yaml -f compose.dev.yaml down -v
+        run: docker compose down -v
