@@ -2,7 +2,7 @@
 # One-command deploy and rollback, run on the server from the store-infra checkout.
 #
 #   scripts/deploy.sh v1.4.0              that Release: its server files and its images
-#   scripts/deploy.sh --rollback          back to the images that were live before
+#   scripts/deploy.sh --rollback          back one release, server files and images
 #
 # Until the first Release exists, images are named by tag, as before:
 #
@@ -19,6 +19,11 @@
 # fails, the server files go back and, once containers were touched, the previous images
 # are started again. Elasticsearch (profile `search`) is optional: it is started
 # afterwards and only warns when unhealthy.
+#
+# A rollback goes to the release before the live one, or from a server's first release to
+# the pair of image tags and the checkout it had. Never two releases back, and not from a
+# release marked as one that cannot be rolled back. Before the first Release, --rollback
+# restarts the previous pair of images, and running it again flips back.
 #
 # Migrations must stay backwards compatible with the previous release for one deploy
 # (add before you use, drop only in a later release), because a rollback restarts the
@@ -98,7 +103,11 @@ record() { # record API_IMAGE WEB_IMAGE: make these the live images
   set_env WEB_IMAGE "$2"
 }
 
-record_release() { # record_release RELEASE BEFORE: what #334 rolls back to
+set_live() { # set_live RELEASE: this release is the live one; empty for a pair of image tags
+  if [ -n "$1" ]; then echo "$1" >"$STATE/release"; else rm -f "$STATE/release"; fi
+}
+
+record_release() { # record_release RELEASE BEFORE: also what --rollback goes back to
   local live
   live=$(cat "$STATE/release" 2>/dev/null || true)
   [ "$live" != "$1" ] || return 0
@@ -106,7 +115,32 @@ record_release() { # record_release RELEASE BEFORE: what #334 rolls back to
   echo "$2" >"$STATE/previous-checkout"
   # A release may change only server files, so the pair moves along even when unchanged.
   [ ! -f "$STATE/current" ] || cp "$STATE/current" "$STATE/previous"
-  echo "$1" >"$STATE/release"
+  set_live "$1"
+}
+
+load_releases() { # the releases among the local tags, in order, and those withdrawn
+  local release
+  RELEASES=$(git tag --list 'v*' | while read -r tag; do
+    if [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && git cat-file -e "refs/tags/$tag:release.env" 2>/dev/null; then
+      echo "$tag"
+    fi
+  done | sort -V)
+  WITHDRAWN=$(for release in $RELEASES; do
+    git show "refs/tags/$release:release.env" | sed -n 's/^WITHDRAWS=//p' | tr ' ' '\n'
+  done)
+}
+
+rollbackable() { # rollbackable RELEASE: whether it is not marked as one that cannot be rolled back
+  local file
+  file=$(git show "refs/tags/$1:release.env") || die "no release $1 to read"
+  ! grep -qx 'ROLLBACK=no' <<<"$file"
+}
+
+require_clean() { # stop on local changes to tracked files: a checkout could carry them along
+  local dirty
+  dirty=$(git status --porcelain --untracked-files=no)
+  [ -z "$dirty" ] || die "tracked files have local changes; nothing was touched:
+$dirty"
 }
 
 older() { # older A B: A comes before B (an empty A comes before everything)
@@ -165,7 +199,7 @@ recreate_caddy() { # a changed Caddyfile is a new file: the running container ke
 put_back() {
   local status=$?
   trap - EXIT
-  echo "deploy: the new release was not deployed" >&2
+  echo "deploy: $FAILED" >&2
   if [ -n "$BEFORE" ]; then
     echo "deploy: putting the server files back to $BEFORE" >&2
     git checkout --quiet "$BEFORE" || echo "deploy: could not put the server files back" >&2
@@ -204,9 +238,59 @@ deploy() { # deploy API_IMAGE WEB_IMAGE: pull, migrate, restart; BEFORE and CADD
   trap - EXIT
 }
 
+# Go back one release: the previous release, or the pair of image tags the server ran before
+# its first one. The live release's copy of this script does all of it, offline, and never
+# migrates: the database stays one release ahead.
+rollback_release() { # rollback_release LIVE
+  local to api_tag web_tag dest
+  to=$(cat "$STATE/previous-release" 2>/dev/null || true)
+  # Back to a pair takes both the pair and what was checked out then.
+  if [ -z "$to" ] && { [ ! -f "$STATE/previous" ] || [ ! -f "$STATE/previous-checkout" ]; }; then
+    die "nothing to roll back to; to upgrade, name a release"
+  fi
+  rollbackable "$1" ||
+    die "$1 cannot be rolled back: restore the backup taken before the upgrade (runbook, \"Going back without a rollback\")"
+  require_clean
+  load_releases
+  if [ -n "$to" ]; then
+    grep -qxF -- "$to" <<<"$RELEASES" || die "there is no release $to here to roll back to"
+    release_images "$to"
+    dest=refs/tags/$to
+    if withdrawn "$to"; then echo "deploy: warning: $to has since been withdrawn" >&2; fi
+  else
+    read -r api_tag web_tag <"$STATE/previous"
+    API_REF=$(image_repo API_IMAGE):$api_tag
+    WEB_REF=$(image_repo WEB_IMAGE):$web_tag
+    dest=$(cat "$STATE/previous-checkout")
+  fi
+
+  echo "== rolling back from $1 to ${to:-api=$api_tag web=$web_tag}"
+  FAILED="not rolled back"
+  BEFORE=$(git symbolic-ref -q --short HEAD || git rev-parse HEAD)
+  CADDY="" TOUCHED=""
+  OLD_API=$(env_value API_IMAGE)
+  OLD_WEB=$(env_value WEB_IMAGE)
+  trap put_back EXIT
+  # A tag is checked out detached; a branch, such as the server's main, by its name.
+  git checkout --quiet "$dest"
+  git diff --quiet "$BEFORE" HEAD -- caddy || CADDY=1
+  TOUCHED=1
+  start "$API_REF" "$WEB_REF"
+  [ -z "$CADDY" ] || recreate_caddy
+  trap - EXIT
+
+  set_live "$to"
+  record "$API_REF" "$WEB_REF"
+  # Nothing is left to go back to: never two releases.
+  rm -f "$STATE/previous" "$STATE/previous-release" "$STATE/previous-checkout"
+  start_search
+  echo "== rolled back"
+}
+
 deploy_release() { # deploy_release RELEASE: the checkout is already at the release
   local live
   # From here on, whatever fails, the server files go back.
+  FAILED="the new release was not deployed"
   BEFORE=$DEPLOY_FROM CADDY="" TOUCHED="" OLD_API="" OLD_WEB=""
   trap put_back EXIT
   live=$(cat "$STATE/release" 2>/dev/null || true)
@@ -233,6 +317,12 @@ if [ -n "${DEPLOY_FROM:-}" ]; then
 fi
 
 if [ "${1:-}" = "--rollback" ]; then
+  live=$(cat "$STATE/release" 2>/dev/null || true)
+  if [ -n "$live" ]; then
+    rollback_release "$live"
+    exit 0
+  fi
+  # A server on a pair of image tags, before its first release.
   API_REPO=$(image_repo API_IMAGE)
   WEB_REPO=$(image_repo WEB_IMAGE)
   [ -f "$STATE/previous" ] || die "nothing to roll back to (no .deploy/previous)"
@@ -251,23 +341,14 @@ if [ "${1:-}" = "--rollback" ]; then
 fi
 
 git fetch --quiet --tags origin || die "could not fetch the releases"
-RELEASES=$(git tag --list 'v*' | while read -r tag; do
-  if [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && git cat-file -e "refs/tags/$tag:release.env" 2>/dev/null; then
-    echo "$tag"
-  fi
-done | sort -V)
+load_releases
 
 if [ -n "$RELEASES" ]; then
-  WITHDRAWN=$(for release in $RELEASES; do
-    git show "refs/tags/$release:release.env" | sed -n 's/^WITHDRAWS=//p' | tr ' ' '\n'
-  done)
   live=$(cat "$STATE/release" 2>/dev/null || true)
   next=$(next_release "$live")
   [ $# -eq 1 ] || die "name one release${next:+; the next one is $next}"
   target=$1
-  dirty=$(git status --porcelain --untracked-files=no)
-  [ -z "$dirty" ] || die "tracked files have local changes; nothing was touched:
-$dirty"
+  require_clean
   check_release "$live" "$target"
   # No state at all is a new installation, unless there is already a database. The marker
   # lets a first installation that failed be tried again.
@@ -291,7 +372,7 @@ API_REPO=$(image_repo API_IMAGE)
 WEB_REPO=$(image_repo WEB_IMAGE)
 
 echo "== deploying api=$api_tag web=$web_tag"
-BEFORE="" CADDY=""
+FAILED="the new release was not deployed" BEFORE="" CADDY=""
 deploy "$API_REPO:$api_tag" "$WEB_REPO:$web_tag"
 record "$API_REPO:$api_tag" "$WEB_REPO:$web_tag"
 start_search

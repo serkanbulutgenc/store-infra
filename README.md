@@ -46,7 +46,7 @@ docker compose -f compose.yaml up -d
 
 ## Deploy
 
-`scripts/deploy.sh <release>` checks out that Release's server files, pulls its images, migrates and restarts (until the first Release exists, it takes image tags); `scripts/deploy.sh --rollback` returns to the previous images. `scripts/server-baseline.sh` hardens a new VPS and `scripts/check-ports.sh <host>` verifies only 22, 80 and 443 are open. See `docs/runbook.md`.
+`scripts/deploy.sh <release>` checks out that Release's server files, pulls its images, migrates and restarts (until the first Release exists, it takes image tags); `scripts/deploy.sh --rollback` goes back one release. `scripts/server-baseline.sh` hardens a new VPS and `scripts/check-ports.sh <host>` verifies only 22, 80 and 443 are open. See `docs/runbook.md`.
 
 ## Releases
 

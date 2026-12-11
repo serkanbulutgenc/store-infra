@@ -52,7 +52,7 @@ world() { # a fresh origin and a server cloned from it, before any release exist
 }
 
 release() { # release NAME API WEB [WITHDRAWS]: as the workflow does, a commit on no branch.
-  # An empty WEB leaves its line out of the release file.
+  # An empty WEB leaves its line out of the release file. ROLLBACK=no marks the release.
   # EDIT holds shell commands that change the server files of this release only.
   (
     cd "$upstream"
@@ -61,7 +61,7 @@ release() { # release NAME API WEB [WITHDRAWS]: as the workflow does, a commit o
     {
       echo "API_IMAGE=ghcr.io/acme/store-backend:$2"
       [ -z "$3" ] || echo "WEB_IMAGE=ghcr.io/acme/store-frontend:$3"
-      printf 'WITHDRAWS=%s\nROLLBACK=yes\n' "${4:-}"
+      printf 'WITHDRAWS=%s\nROLLBACK=%s\n' "${4:-}" "${ROLLBACK:-yes}"
     } >release.env
     git add -A
     git commit -qm "Release $1"
@@ -360,5 +360,106 @@ grep "$shop_up" "$log" | tail -n1 | grep -q "store-backend:sha-1111111" || fail 
 : >"$log"
 scripts/deploy.sh v0.21.0 >/dev/null 2>"$work/err" || fail "from a tag pair"
 grep -qF -- "$caddy_up" "$log" || fail "Caddy must be recreated when leaving the tag pair"
+
+# --- Rolling back a release -------------------------------------------------------------------
+nothing_left() { # nothing_left: no second step back is recorded
+  [ ! -e .deploy/previous ] && [ ! -e .deploy/previous-release ] && [ ! -e .deploy/previous-checkout ] ||
+    fail "nothing must remain to roll back to: $(ls .deploy)"
+}
+new_start="API_IMAGE=ghcr.io/acme/store-backend:sha-ccccccc WEB_IMAGE=ghcr.io/acme/store-frontend:sha-bbbbbbb | AT=v0.22.0"
+
+world
+release v0.21.0 sha-aaaaaaa sha-bbbbbbb
+EDIT='echo "# new" >>caddy/Caddyfile; echo "# new" >>compose.yaml' release v0.22.0 sha-ccccccc sha-bbbbbbb
+scripts/deploy.sh v0.21.0 >/dev/null 2>"$work/err" || fail "first release"
+scripts/deploy.sh v0.22.0 >/dev/null 2>"$work/err" || fail "upgrade"
+cp .env "$work/env.before"
+
+# One that does not come up leaves the live release in place.
+: >"$log"
+if FAIL_ON=:sha-aaaaaaa scripts/deploy.sh --rollback >/dev/null 2>"$work/err"; then fail "a rollback that does not start must fail"; fi
+grep -qF "not rolled back" "$work/err" || fail "should say it was not rolled back"
+expect_at v0.22.0
+cmp -s .env "$work/env.before" || fail "failed rollback: .env must keep the live images"
+expect_state release v0.22.0
+expect_state previous-release v0.21.0
+grep "$shop_up" "$log" | tail -n1 | grep -qF "$new_start" || fail "failed rollback: the live release must be started again"
+grep -F -- "$caddy_up" "$log" | tail -n1 | grep -q "AT=v0.22.0" || fail "failed rollback: Caddy back on the live files"
+
+# Rolling back needs neither the origin nor the database changed.
+mv "$upstream" "$upstream.away"
+: >"$log"
+scripts/deploy.sh --rollback >/dev/null 2>"$work/err" || fail "rollback to the previous release"
+mv "$upstream.away" "$upstream"
+expect_at v0.21.0
+expect_live ghcr.io/acme/store-backend:sha-aaaaaaa
+expect_state release v0.21.0
+expect_state current "sha-aaaaaaa sha-bbbbbbb"
+nothing_left
+grep "$shop_up" "$log" | grep -qF "$old_start" || fail "old images, started with the old server files"
+grep -F -- "$caddy_up" "$log" | grep -q "AT=v0.21.0" || fail "Caddy must be recreated from the old files"
+if grep -qE "migrate|chown| pull " "$log"; then fail "a rollback must not migrate, chown or pull"; fi
+if grep -qi "withdrawn" "$work/err"; then fail "no warning for a release that stands"; fi
+refused "nothing to roll back to" --rollback
+scripts/deploy.sh v0.22.0 >/dev/null 2>"$work/err" || fail "upgrade again after a rollback"
+expect_state previous-release v0.21.0
+
+# A file that is the same in both releases: git alone would carry the change across.
+echo "# mine" >>.env.example
+refused ".env.example" --rollback
+git checkout -q .env.example
+git tag -d v0.21.0 >/dev/null
+refused "no release v0.21.0" --rollback
+
+# A release marked as not rollbackable.
+world
+release v0.21.0 sha-aaaaaaa sha-bbbbbbb
+ROLLBACK=no release v0.22.0 sha-ccccccc sha-bbbbbbb
+scripts/deploy.sh v0.21.0 >/dev/null 2>"$work/err" || fail "first release"
+scripts/deploy.sh v0.22.0 >/dev/null 2>"$work/err" || fail "upgrade"
+refused "v0.22.0 cannot be rolled back" --rollback
+grep -qF "backup" "$work/err" || fail "must point to the backup"
+# The runbook's way back after restoring that backup: write the older release into the state
+# and deploy it as the live one. Nothing is then left to roll back to.
+rm .deploy/previous .deploy/previous-release .deploy/previous-checkout
+echo v0.21.0 >.deploy/release
+scripts/deploy.sh v0.21.0 >/dev/null 2>"$work/err" || fail "redeploy the older release after a restore"
+expect_at v0.21.0
+expect_live ghcr.io/acme/store-backend:sha-aaaaaaa
+refused "nothing to roll back to" --rollback
+
+# The previous release may have been withdrawn since: it ran here, so allowed, with a warning.
+world
+release v0.21.0 sha-aaaaaaa sha-bbbbbbb
+scripts/deploy.sh v0.21.0 >/dev/null 2>"$work/err" || fail "first release"
+release v0.22.0 sha-ccccccc sha-bbbbbbb v0.21.0
+scripts/deploy.sh v0.22.0 >/dev/null 2>"$work/err" || fail "upgrade"
+scripts/deploy.sh --rollback >/dev/null 2>"$work/err" || fail "rollback to a withdrawn release"
+grep -qi "warning.*v0.21.0.*withdrawn" "$work/err" || fail "should warn that v0.21.0 is withdrawn"
+
+# From the first release back to the pair of image tags and the server's branch.
+world
+release v0.21.0 sha-aaaaaaa sha-bbbbbbb
+mkdir .deploy
+echo "sha-1111111 sha-2222222" >.deploy/current
+sed -i 's|^API_IMAGE=.*|API_IMAGE=ghcr.io/acme/store-backend:sha-1111111|; s|^WEB_IMAGE=.*|WEB_IMAGE=ghcr.io/acme/store-frontend:sha-2222222|' .env
+scripts/deploy.sh v0.21.0 >/dev/null 2>"$work/err" || fail "from a tag pair"
+: >"$log"
+scripts/deploy.sh --rollback >/dev/null 2>"$work/err" || fail "back to the tag pair"
+[ "$(git symbolic-ref --short HEAD)" = main ] || fail "the server must be back on its branch"
+expect_live ghcr.io/acme/store-backend:sha-1111111
+grep -qx "WEB_IMAGE=ghcr.io/acme/store-frontend:sha-2222222" .env || fail "the web image of the pair"
+expect_state current "sha-1111111 sha-2222222"
+[ ! -e .deploy/release ] || fail "a server on a tag pair has no live release"
+nothing_left
+grep "$shop_up" "$log" | grep -q "store-backend:sha-1111111" || fail "the tag pair must be started"
+refused "nothing to roll back to" --rollback
+scripts/deploy.sh v0.21.0 >/dev/null 2>"$work/err" || fail "upgrade again from the tag pair"
+
+# A new installation has nothing before its first release.
+world
+release v0.21.0 sha-aaaaaaa sha-bbbbbbb
+scripts/deploy.sh v0.21.0 >/dev/null 2>"$work/err" || fail "first release"
+refused "nothing to roll back to" --rollback
 
 echo OK
