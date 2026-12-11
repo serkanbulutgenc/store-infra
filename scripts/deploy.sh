@@ -31,7 +31,8 @@
 #
 # State: .deploy/current and .deploy/previous hold "api_tag web_tag". On releases,
 # .deploy/release and previous-release name them and previous-checkout says what was
-# checked out before. .env is rewritten so a plain `docker compose -f compose.yaml up -d`
+# checked out before. .env also gets STORE_RELEASE (empty on a pair), which the Dashboard
+# shows the Owner. .env is rewritten so a plain `docker compose -f compose.yaml up -d`
 # after a reboot uses the live images.
 # Test hooks: DOCKER overrides the docker binary, WAIT_TIMEOUT the healthcheck wait.
 set -euo pipefail
@@ -79,11 +80,13 @@ set_env() { # set_env KEY VALUE, rewriting .env in place (mode kept)
 # Elasticsearch is optional: started after the shop, never a reason to fail or roll back.
 SEARCH_SERVICE=elasticsearch
 
-start() { # start API_IMAGE WEB_IMAGE: bring the shop up on these images
+start() { # start API_IMAGE WEB_IMAGE RELEASE: bring the shop up on these images
   local services
   services=$(compose config --services) || return 1
   # shellcheck disable=SC2046  # one argument per service name
-  API_IMAGE=$1 WEB_IMAGE=$2 \
+  # RELEASE is what the Dashboard shows the Owner; empty for a pair of image tags. It is
+  # passed here because .env is only rewritten once these containers are healthy.
+  API_IMAGE=$1 WEB_IMAGE=$2 STORE_RELEASE=$3 \
     compose up -d --remove-orphans --wait --wait-timeout "$WAIT_TIMEOUT" \
     $(grep -vx "$SEARCH_SERVICE" <<<"$services")
 }
@@ -94,13 +97,14 @@ start_search() { # with the `search` profile on, bring Elasticsearch up too
     echo "deploy: warning: Elasticsearch is not healthy; the shop is up without Search suggestions (see the runbook)" >&2
 }
 
-record() { # record API_IMAGE WEB_IMAGE: make these the live images
+record() { # record API_IMAGE WEB_IMAGE RELEASE: make these the live images
   if [ -f "$STATE/current" ] && [ "$(cat "$STATE/current")" != "${1##*:} ${2##*:}" ]; then
     cp "$STATE/current" "$STATE/previous"
   fi
   echo "${1##*:} ${2##*:}" >"$STATE/current"
   set_env API_IMAGE "$1"
   set_env WEB_IMAGE "$2"
+  set_env STORE_RELEASE "$3"
 }
 
 set_live() { # set_live RELEASE: this release is the live one; empty for a pair of image tags
@@ -206,17 +210,18 @@ put_back() {
   fi
   if [ -n "$TOUCHED" ] && [ -n "$OLD_API" ]; then
     echo "deploy: restarting the previous release api=$OLD_API web=$OLD_WEB" >&2
-    start "$OLD_API" "$OLD_WEB" || echo "deploy: previous release did not come up either" >&2
+    start "$OLD_API" "$OLD_WEB" "$OLD_NAME" || echo "deploy: previous release did not come up either" >&2
     [ -z "$CADDY" ] || recreate_caddy || echo "deploy: warning: Caddy was not recreated" >&2
   fi
   exit "$status"
 }
 
-deploy() { # deploy API_IMAGE WEB_IMAGE: pull, migrate, restart; BEFORE and CADDY are optional
-  TOUCHED="" OLD_API="" OLD_WEB=""
+deploy() { # deploy API_IMAGE WEB_IMAGE RELEASE: pull, migrate, restart; BEFORE and CADDY are optional
+  TOUCHED="" OLD_API="" OLD_WEB="" OLD_NAME=""
   if [ -f "$STATE/current" ] || [ -f "$STATE/release" ]; then # something is running
     OLD_API=$(env_value API_IMAGE)
     OLD_WEB=$(env_value WEB_IMAGE)
+    OLD_NAME=$(env_value STORE_RELEASE)
   fi
   trap put_back EXIT
 
@@ -233,7 +238,7 @@ deploy() { # deploy API_IMAGE WEB_IMAGE: pull, migrate, restart; BEFORE and CADD
   API_IMAGE=$1 compose run --rm --no-deps -u root api chown -R django:django /app/store_backend/media
 
   echo "== restarting"
-  start "$1" "$2"
+  start "$1" "$2" "$3"
   [ -z "$CADDY" ] || recreate_caddy
   trap - EXIT
 }
@@ -270,17 +275,18 @@ rollback_release() { # rollback_release LIVE
   CADDY="" TOUCHED=""
   OLD_API=$(env_value API_IMAGE)
   OLD_WEB=$(env_value WEB_IMAGE)
+  OLD_NAME=$(env_value STORE_RELEASE)
   trap put_back EXIT
   # A tag is checked out detached; a branch, such as the server's main, by its name.
   git checkout --quiet "$dest"
   git diff --quiet "$BEFORE" HEAD -- caddy || CADDY=1
   TOUCHED=1
-  start "$API_REF" "$WEB_REF"
+  start "$API_REF" "$WEB_REF" "$to"
   [ -z "$CADDY" ] || recreate_caddy
   trap - EXIT
 
   set_live "$to"
-  record "$API_REF" "$WEB_REF"
+  record "$API_REF" "$WEB_REF" "$to"
   # Nothing is left to go back to: never two releases.
   rm -f "$STATE/previous" "$STATE/previous-release" "$STATE/previous-checkout"
   start_search
@@ -291,7 +297,7 @@ deploy_release() { # deploy_release RELEASE: the checkout is already at the rele
   local live
   # From here on, whatever fails, the server files go back.
   FAILED="the new release was not deployed"
-  BEFORE=$DEPLOY_FROM CADDY="" TOUCHED="" OLD_API="" OLD_WEB=""
+  BEFORE=$DEPLOY_FROM CADDY="" TOUCHED="" OLD_API="" OLD_WEB="" OLD_NAME=""
   trap put_back EXIT
   live=$(cat "$STATE/release" 2>/dev/null || true)
   # From a tag pair, recreate Caddy regardless: a git pull may have replaced its file already.
@@ -300,9 +306,9 @@ deploy_release() { # deploy_release RELEASE: the checkout is already at the rele
   fi
   release_images "$1"
   echo "== deploying $1: api=$API_REF web=$WEB_REF"
-  deploy "$API_REF" "$WEB_REF"
+  deploy "$API_REF" "$WEB_REF" "$1"
   record_release "$1" "$BEFORE"
-  record "$API_REF" "$WEB_REF"
+  record "$API_REF" "$WEB_REF" "$1"
   rm -f "$STATE/installing"
   start_search
   echo "== deployed $1"
@@ -328,7 +334,7 @@ if [ "${1:-}" = "--rollback" ]; then
   [ -f "$STATE/previous" ] || die "nothing to roll back to (no .deploy/previous)"
   read -r api_tag web_tag <"$STATE/previous"
   echo "== rolling back to api=$api_tag web=$web_tag"
-  start "$API_REPO:$api_tag" "$WEB_REPO:$web_tag" || die "rollback did not come up healthy; see: docker compose logs"
+  start "$API_REPO:$api_tag" "$WEB_REPO:$web_tag" "" || die "rollback did not come up healthy; see: docker compose logs"
   # Swap, so running --rollback twice flips back.
   cp "$STATE/current" "$STATE/swap"
   echo "$api_tag $web_tag" >"$STATE/current"
@@ -373,8 +379,8 @@ WEB_REPO=$(image_repo WEB_IMAGE)
 
 echo "== deploying api=$api_tag web=$web_tag"
 FAILED="the new release was not deployed" BEFORE="" CADDY=""
-deploy "$API_REPO:$api_tag" "$WEB_REPO:$web_tag"
-record "$API_REPO:$api_tag" "$WEB_REPO:$web_tag"
+deploy "$API_REPO:$api_tag" "$WEB_REPO:$web_tag" ""
+record "$API_REPO:$api_tag" "$WEB_REPO:$web_tag" ""
 start_search
 echo "== deployed api=$api_tag web=$web_tag"
 }

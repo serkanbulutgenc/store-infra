@@ -73,6 +73,9 @@ services:
   api:
     <<: *api-base
     command: /start
+    environment:
+      # The Release this server runs, written to .env by scripts/deploy.sh. Empty before one.
+      STORE_RELEASE: ${STORE_RELEASE:-}
     volumes:
       - media:/app/store_backend/media
     healthcheck:

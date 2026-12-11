@@ -35,6 +35,11 @@ API_IMAGE=example/api:1 WEB_IMAGE=example/web:1 python3 scripts/check_images_ove
   <(docker compose "${dev[@]}" config --format json) \
   <(API_IMAGE=example/api:1 WEB_IMAGE=example/web:1 docker compose "${dev[@]}" -f compose.images.yaml config --format json) \
   example/api:1 example/web:1
+echo "== release name reaches the api (empty when unset)"
+for release in v9.9.9 ""; do
+  STORE_RELEASE=$release docker compose -f compose.yaml config --format json |
+    python3 -c 'import json,sys; got=json.load(sys.stdin)["services"]["api"]["environment"].get("STORE_RELEASE"); sys.exit(None if got == sys.argv[1] else f"FAIL: api STORE_RELEASE is {got!r}, not {sys.argv[1]!r}")' "$release"
+done
 echo "== caddyfile"
 docker run --rm -e SITE_ADDRESS=example.com -v "$PWD/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2 caddy validate --config /etc/caddy/Caddyfile
 echo OK
