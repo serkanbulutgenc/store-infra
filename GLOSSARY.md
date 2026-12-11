@@ -34,12 +34,18 @@ _Avoid_: mini cart, basket menu
 A thing the store sells, shown on a listing card and a detail page.
 
 **Variant**:
-One purchasable combination of a Product's Colour and Size, with its own stock. A Shopper always adds a Variant to the basket, never a Product.
-_Avoid_: SKU, option
+One purchasable combination of a Product's Option values, with its own stock. It has a value for every Option of its Product class. A Shopper always adds a Variant to the basket, never a Product.
+_Avoid_: SKU
 
 **Own brand**:
 A Brand marked as the shop's own label. Its Variants need no barcode, so the Google feed screen does not flag them for lacking one.
 _Avoid_: private label, house brand
+
+**Option**:
+A way a Product's Variants differ, named by the Owner and shared across the store (for example Renk or Beden). A Product class picks zero to three, in order. Colour and Size are Options with those meanings, not terms of their own.
+
+**Option value**:
+One entry of an Option (for example "Kırmızı" or "M").
 
 **Colour**:
 A Product's colour choice. Each Colour has its own Sizes and, optionally, its own Photos.
