@@ -14,4 +14,4 @@ Single-context: one `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agen
 
 ## Git workflow
 
-`store-backend` and `store-frontend` develop on `dev` and release `main` by merge, versioned by git tag (see `docs/adr/0001-dev-branch-and-tag-versioning.md` and the runbook). This repo has no `dev`: branch from `main` and open a PR into `main`; the `smoke` e2e check is required and `main` is protected.
+`store-backend` and `store-frontend` develop on `dev` and merge into `main`; they are not tagged. A Release is a tag in this repo naming their `sha-` images (see `docs/adr/0001-dev-branch-and-tag-versioning.md`, `docs/adr/0004-one-version-number-per-release.md` and the runbook). This repo has no `dev`: branch from `main` and open a PR into `main`; the `smoke` e2e check is required and `main` is protected.

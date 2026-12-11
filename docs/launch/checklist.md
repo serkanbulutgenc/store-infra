@@ -45,12 +45,13 @@ Not part of the PRD list above, but each step needs evidence before the release 
 **Before each release**
 - [ ] Nightly backup is fresh, or run `scripts/backup.sh` by hand; note the file name.
 - [ ] Backend tests green on the commit being released; frontend `tsc`, `biome` and `vitest` green.
-- [ ] `store-backend` and `store-frontend` pushed; the `publish.yml` runs finished and the `sha-` or `v*` tags exist in ghcr.
+- [ ] `store-backend` and `store-frontend` pushed; the `publish.yml` runs finished and the `sha-` tags exist in ghcr.
+- [ ] A Release naming those images is made (README, "Releases").
 - [ ] Outside trading hours.
 
 **Release**
-- [ ] On the server: `git pull`, then `scripts/deploy.sh <tag>` with api and web on the same tag. It runs `migrate` with the new api image and rolls back on a failed health check.
-- [ ] Note the tag in [decisions.md](decisions.md) and the previous tag from `.deploy/current`, in case `--rollback` is needed.
+- [ ] On the server: `scripts/deploy.sh <release>`. It runs `migrate` with the new api image and rolls back on a failed health check.
+- [ ] Note the release in [decisions.md](decisions.md). `--rollback` goes back one release.
 - [ ] Rollback does not undo migrations. The 63-68 migrations add tables and columns, plus data migrations that grant the new permissions to the Owner role (`staff` 0006, 0007) and backfill category profiles (`catalog` 0007). The 69-74 migrations (`staff` 0008 `restructure_categories`, 0009 `delete_catalogue`) only add a permission and grant it to the Owner. None removes anything, so the old release keeps working on the new schema for one deploy. One caveat for 69-70: the old backend assumes two category levels. Once a Category exists at depth 3 or deeper, a rollback leaves the old menu and browse code facing a tree it cannot show, so before using `--rollback` move or delete the deeper Categories. The 60-62 release is different: `shop` 0011 drops `StoreSettings.legal_versions`, so the old image cannot run after it. Take the backup first.
 
 **After the 63-75 release, check by hand as the Owner and as Staff**
