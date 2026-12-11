@@ -39,14 +39,14 @@ Emails go to Mailpit at http://localhost:8025. The dev overlay sets `DJANGO_DEV_
 ## Production
 
 ```sh
-cp .env.example .env              # SITE_ADDRESS, API_IMAGE, WEB_IMAGE
-scripts/init-env.sh
-docker compose -f compose.yaml up -d
+cp .env.example .env              # SITE_ADDRESS
+scripts/init-env.sh               # then fill in the env files
+scripts/deploy.sh <release>       # the latest Release; writes API_IMAGE and WEB_IMAGE
 ```
 
 ## Deploy
 
-`scripts/deploy.sh <release>` checks out that Release's server files, pulls its images, migrates and restarts (until the first Release exists, it takes image tags); `scripts/deploy.sh --rollback` goes back one release. `scripts/server-baseline.sh` hardens a new VPS and `scripts/check-ports.sh <host>` verifies only 22, 80 and 443 are open. See `docs/runbook.md`.
+`scripts/deploy.sh <release>` checks out that Release's server files, pulls its images, migrates and restarts; `scripts/deploy.sh --rollback` goes back one release. `scripts/server-baseline.sh` hardens a new VPS and `scripts/check-ports.sh <host>` verifies only 22, 80 and 443 are open. See `docs/runbook.md`.
 
 ## Releases
 
@@ -57,8 +57,6 @@ A Release is one numbered version of the whole app (ADR 0004): a `vX.Y.Z` tag he
 - **Dry run** runs e2e and shows the number, release file and notes in the run's summary, and tags nothing.
 
 The workflow tags only after e2e passes on the two images, using the compose files and tests of the `main` commit being released, then creates the GitHub release. The tagged commit is on no branch. If creating the GitHub release fails after the tag was pushed, create it by hand (`gh release create vX.Y.Z --verify-tag`); running the workflow again makes the next number.
-
-Until the first Release is made, the apps are released and deployed as in the runbook.
 
 ## Launch tasks
 

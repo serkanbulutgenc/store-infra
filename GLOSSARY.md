@@ -105,5 +105,11 @@ _Avoid_: analytics, statistics
 
 ### Running installations
 
+**Installation**:
+One running copy of the app, on its own server, serving one store.
+
+**Installer**:
+The person who sets up an Installation and looks after its server. Not an Owner, who runs the store.
+
 **Release**:
 A numbered version of the whole app that an Installation runs and is upgraded to.
