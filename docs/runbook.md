@@ -100,17 +100,55 @@ Either way it pulls the images, starts Postgres and Redis, runs `manage.py migra
 **Rollback:**
 
 ```sh
-scripts/deploy.sh --rollback          # the tags that were live before; running it again flips back
-scripts/deploy.sh v1.3.2              # or, before the first Release, any earlier tag by name
+scripts/deploy.sh --rollback          # back one release: server files and images together
 ```
 
-On releases, `--rollback` still restores only the images, not the server files or the release name (store-infra#334).
+It checks out the release before the live one, starts its images and records it as live. To upgrade again, `scripts/deploy.sh <release>`. It never goes two releases back: a second `--rollback` finds nothing. From a server's first release it returns to the image tags it ran before, on the checkout it had then (`main`, as after your last `git pull`). It needs no network unless an old image has been removed from the server. It refuses:
 
-A rollback restarts the old images and does not run migrations backwards. So every migration must work with the previous release for one deploy: add columns and tables nullable or defaulted before the code uses them, and drop or rename only in a later release once nothing reads them. A release that breaks this rule cannot be rolled back; restore from backup instead.
+- a release marked as one that cannot be rolled back (see "Going back without a rollback");
+- a new installation's first release, which has nothing before it;
+- tracked files with local changes.
+
+If the older release has since been withdrawn it warns and goes on. If the rollback does not come up healthy, the live release is started again.
+
+**Before the first Release**, `--rollback` restarts the images that were live before, and running it again flips back. `scripts/deploy.sh v1.3.2` deploys any earlier tag by name.
+
+A rollback restarts the old images and does not run migrations backwards. So every migration must work with the previous release for one deploy: add columns and tables nullable or defaulted before the code uses them, and drop or rename only in a later release once nothing reads them. A release that breaks this rule cannot be rolled back; restore from backup instead (see "Going back without a rollback").
 
 **Releases that cannot be rolled back.** The Static pages release (store-infra#210, backend `shop` 0032) removes the `/api/legal-pages` API and deletes the old `legal_page` search items, and the new web no longer calls the old API. Release `store-backend` and `store-frontend` together, take a database backup first (`scripts/backup.sh`, note the file), and do not use `--rollback` back to an older backend image: restore from the backup instead. The launch checklist lists what to check afterwards.
 
 **Suppliers removal, second release** (store-infra#282, backend `store_catalog` 0044). It drops the Supplier table, the Products' supplier columns and the old fetch period in hours for good. Take a database backup first (`scripts/backup.sh`, note the file). `--rollback` to `v0.16.0` or later is safe; never go back to `v0.15.0` or earlier, which still reads these.
+
+**Before a release that cannot be rolled back**, take a backup and copy it aside. Backups are named by date (UTC), so another run the same day, including the nightly one at 03:15 UTC, replaces the file. Pruning and the nightly run leave any other name alone:
+
+```sh
+scripts/backup.sh db
+set -a; . env/backup.env; set +a
+rclone copyto "$RCLONE_REMOTE/db-$(date -u +%F).sql.gz.age" "$RCLONE_REMOTE/before-vX.Y.Z.sql.gz.age"
+```
+
+**Going back without a rollback** (a release that cannot be rolled back). This puts the database back to the backup taken before the upgrade, so **everything since then is lost**: note Orders placed in between first. Behind an existing Caddy, add `-f compose.proxy.yaml` to the commands below.
+
+1. Get the dump and check it **before** touching anything. The private key is kept off the server; copy it over and delete it afterwards.
+   ```sh
+   set -a; . env/backup.env; set +a
+   # vX.Y.Z: the release you are leaving
+   rclone cat "$RCLONE_REMOTE/before-vX.Y.Z.sql.gz.age" | age -d -i store-backup.key | gunzip >db.sql
+   ls -l db.sql                          # must not be empty
+   ```
+2. Stop the apps: `docker compose -f compose.yaml stop web api worker beat`
+3. Replace the database with the dump:
+   ```sh
+   docker compose -f compose.yaml exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
+   docker compose -f compose.yaml exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <db.sql
+   ```
+4. Record the older release as the live one, and deploy it:
+   ```sh
+   rm -f .deploy/previous .deploy/previous-release .deploy/previous-checkout
+   echo vA.B.C >.deploy/release          # vA.B.C: the release before vX.Y.Z
+   scripts/deploy.sh vA.B.C
+   ```
+5. Delete `db.sql` and the key. Photos are left as they are.
 
 `scripts/test-deploy.sh` checks the script's flow (tag and release deploys, the order of releases and the refusals, rollback, failures at each step, the Caddy recreate, the optional Elasticsearch) on a throwaway git clone against a fake docker, and runs inside `scripts/check.sh`.
 
@@ -156,7 +194,7 @@ scripts/restore.sh /dev/shm/store-backup.key            # latest backup; --date 
 shred -u /dev/shm/store-backup.key
 ```
 
-It downloads and decrypts the latest database and media chain, builds a scratch Compose project (`store-restore`, separate volumes, Caddy on `127.0.0.1:8081`, the live stack untouched), loads the data, starts every service and checks `/health`, the storefront through Caddy, applied migrations and media file count, then removes the scratch stack. `worker` and `beat` are deliberately not started, so the drill cannot send mail or call live APIs with the production credentials. Needs enough free disk for a second copy of the data. To restore for real after a disaster: provision a server (see Server baseline), run `scripts/deploy.sh <release the store ran>` to get an empty stack (before the first Release, `<tag>`), then load the dump into its `postgres` and untar the media chain into the `media` volume the way `scripts/restore.sh` does.
+It downloads and decrypts the latest database and media chain, builds a scratch Compose project (`store-restore`, separate volumes, Caddy on `127.0.0.1:8081`, the live stack untouched), loads the data, starts every service and checks `/health`, the storefront through Caddy, applied migrations and media file count, then removes the scratch stack. `worker` and `beat` are deliberately not started, so the drill cannot send mail or call live APIs with the production credentials. Needs enough free disk for a second copy of the data. To restore for real after a disaster: provision a server (see Server baseline), run `scripts/deploy.sh <release the store ran>` to get an empty stack (before the first Release, `<tag>`), then load the dump into its `postgres` (stop the apps and recreate the database first, steps 2 and 3 of "Going back without a rollback", then start them again) and untar the media chain into the `media` volume the way `scripts/restore.sh` does.
 
 **Drill log** (add a line per drill: date, backup used, who, result, time taken, problems):
 
