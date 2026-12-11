@@ -85,7 +85,8 @@ function feedLink(size: string): string {
 
 test("a numbered-size link from the feed opens on that Variant", async ({ page, request }) => {
   const link = feedLink("40");
-  expect(link).toContain("size=40");
+  // One `o<Option id>=<value id>` parameter per Option (`option=` means Attribute choices).
+  expect(link).toMatch(/[?&]o\d+=\d+&o\d+=\d+/);
   // Fetch it through the stack's own port: the configured address is only a prefix here.
   const path = link.slice(publicAddress.length);
 
