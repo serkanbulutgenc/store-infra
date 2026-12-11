@@ -97,6 +97,8 @@ scripts/deploy.sh sha-1a2b3c4 v1.3.2  # or on different tags
 
 Either way it pulls the images, starts Postgres and Redis, runs `manage.py migrate` with the new api image, makes sure the `media` volume is owned by the app user (a root-owned volume makes photo uploads fail with a 500), restarts everything and waits for healthchecks (the optional Elasticsearch is started afterwards and only warns, see "Search suggestions"). A release that changes `caddy/` also recreates Caddy, which drops connections for a few seconds. If any step fails, the script exits non-zero, puts the old server files back and, once containers were touched, starts the previous images again. Brief downtime during the restart is accepted. The live tags are in `.deploy/current` and `.env`, the live release in `.deploy/release`. The release is also `STORE_RELEASE` in `.env`, which the Owner sees at the foot of the Dashboard sidebar (empty before the first Release).
 
+**First Release, practised on Auraa** (store-infra#336, 2026-12-11). The Release workflow made `v0.21.0` from `sha-` images with e2e green (about 20 minutes). On the server: database backup, `scripts/deploy.sh v0.21.0`, `scripts/deploy.sh --rollback` to the image tags it ran before, then `v0.21.0` again, with the release shown at the foot of the Dashboard sidebar. No problems and no surprises.
+
 **Rollback:**
 
 ```sh
