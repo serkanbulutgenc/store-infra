@@ -14,7 +14,7 @@ log=$work/log
 cat >"$work/fake-docker" <<'FAKE'
 #!/usr/bin/env bash
 at=$(git tag --points-at HEAD 2>/dev/null | head -n1)
-echo "$* | API_IMAGE=${API_IMAGE:-} WEB_IMAGE=${WEB_IMAGE:-} | AT=${at:-main}" >>"$FAKE_LOG"
+echo "$* | API_IMAGE=${API_IMAGE:-} WEB_IMAGE=${WEB_IMAGE:-} | AT=${at:-main} | REL=${STORE_RELEASE-unset}" >>"$FAKE_LOG"
 if [ "$1 $2" = "volume ls" ]; then echo "${PG_VOLUME:-}"; exit 0; fi
 if [[ "$*" == *"config --services"* ]]; then
   [ -z "${FAIL_CONFIG:-}" ] || exit 1
@@ -92,11 +92,14 @@ chown_line=$(grep -n "run --rm --no-deps -u root api chown -R django:django /app
 
 scripts/deploy.sh v2 >/dev/null
 expect_live ghcr.io/OWNER/store-backend:v2
+grep -F "remove-orphans" "$log" | tail -n1 | grep -q "REL=$" || fail "a tag deploy has no release name"
+grep -qx "STORE_RELEASE=" .env || fail "a tag deploy has no release name in .env"
 expect_state previous "v1 v1"
 
 scripts/deploy.sh --rollback >/dev/null
 expect_live ghcr.io/OWNER/store-backend:v1
 expect_state current "v1 v1"
+grep -F "remove-orphans" "$log" | tail -n1 | grep -q "REL=$" || fail "a tag rollback has no release name"
 grep -c "migrate" "$log" | grep -qx 2 || fail "rollback must not migrate"
 grep -c "chown" "$log" | grep -qx 2 || fail "rollback must not touch media ownership"
 scripts/deploy.sh --rollback >/dev/null
@@ -164,6 +167,8 @@ expect_live ghcr.io/acme/store-backend:sha-aaaaaaa
 grep -qx "WEB_IMAGE=ghcr.io/acme/store-frontend:sha-bbbbbbb" .env || fail ".env must keep the web image"
 expect_state release v0.21.0
 expect_state current "sha-aaaaaaa sha-bbbbbbb"
+grep -F "remove-orphans" "$log" | grep -q "REL=v0.21.0\$" || fail "the containers must start knowing their release"
+grep -qx "STORE_RELEASE=v0.21.0" .env || fail ".env must name the release, for a later up"
 grep -q "pull api worker beat web | API_IMAGE=ghcr.io/acme/store-backend:sha-aaaaaaa WEB_IMAGE=ghcr.io/acme/store-frontend:sha-bbbbbbb" "$log" || fail "must pull the release's images"
 grep -q "migrate --noinput | API_IMAGE=ghcr.io/acme/store-backend:sha-aaaaaaa" "$log" || fail "no migrate"
 
@@ -279,7 +284,7 @@ expect_state release v0.21.0
 # --- Failures put the server back -------------------------------------------------------------
 shop_up="up -d --remove-orphans"
 caddy_up="up -d --force-recreate --no-deps --wait --wait-timeout 180 caddy |"
-old_start="API_IMAGE=ghcr.io/acme/store-backend:sha-aaaaaaa WEB_IMAGE=ghcr.io/acme/store-frontend:sha-bbbbbbb | AT=v0.21.0"
+old_start="API_IMAGE=ghcr.io/acme/store-backend:sha-aaaaaaa WEB_IMAGE=ghcr.io/acme/store-frontend:sha-bbbbbbb | AT=v0.21.0 | REL=v0.21.0"
 world
 release v0.21.0 sha-aaaaaaa sha-bbbbbbb
 EDIT='echo "# new" >>caddy/Caddyfile; echo "# new" >>compose.yaml' release v0.22.0 sha-ccccccc sha-bbbbbbb
@@ -366,7 +371,7 @@ nothing_left() { # nothing_left: no second step back is recorded
   [ ! -e .deploy/previous ] && [ ! -e .deploy/previous-release ] && [ ! -e .deploy/previous-checkout ] ||
     fail "nothing must remain to roll back to: $(ls .deploy)"
 }
-new_start="API_IMAGE=ghcr.io/acme/store-backend:sha-ccccccc WEB_IMAGE=ghcr.io/acme/store-frontend:sha-bbbbbbb | AT=v0.22.0"
+new_start="API_IMAGE=ghcr.io/acme/store-backend:sha-ccccccc WEB_IMAGE=ghcr.io/acme/store-frontend:sha-bbbbbbb | AT=v0.22.0 | REL=v0.22.0"
 
 world
 release v0.21.0 sha-aaaaaaa sha-bbbbbbb
@@ -395,6 +400,7 @@ expect_at v0.21.0
 expect_live ghcr.io/acme/store-backend:sha-aaaaaaa
 expect_state release v0.21.0
 expect_state current "sha-aaaaaaa sha-bbbbbbb"
+grep -qx "STORE_RELEASE=v0.21.0" .env || fail ".env must name the release rolled back to"
 nothing_left
 grep "$shop_up" "$log" | grep -qF "$old_start" || fail "old images, started with the old server files"
 grep -F -- "$caddy_up" "$log" | grep -q "AT=v0.21.0" || fail "Caddy must be recreated from the old files"
@@ -423,9 +429,11 @@ grep -qF "backup" "$work/err" || fail "must point to the backup"
 # and deploy it as the live one. Nothing is then left to roll back to.
 rm .deploy/previous .deploy/previous-release .deploy/previous-checkout
 echo v0.21.0 >.deploy/release
+sed -i "/^STORE_RELEASE=/d" .env
 scripts/deploy.sh v0.21.0 >/dev/null 2>"$work/err" || fail "redeploy the older release after a restore"
 expect_at v0.21.0
 expect_live ghcr.io/acme/store-backend:sha-aaaaaaa
+grep -qx "STORE_RELEASE=v0.21.0" .env || fail "redeploying the live release must name it again"
 refused "nothing to roll back to" --rollback
 
 # The previous release may have been withdrawn since: it ran here, so allowed, with a warning.
@@ -451,6 +459,8 @@ expect_live ghcr.io/acme/store-backend:sha-1111111
 grep -qx "WEB_IMAGE=ghcr.io/acme/store-frontend:sha-2222222" .env || fail "the web image of the pair"
 expect_state current "sha-1111111 sha-2222222"
 [ ! -e .deploy/release ] || fail "a server on a tag pair has no live release"
+grep -qx "STORE_RELEASE=" .env || fail "a tag pair has no release name"
+grep "$shop_up" "$log" | tail -n1 | grep -q "REL=$" || fail "a tag pair is started without a release name"
 nothing_left
 grep "$shop_up" "$log" | grep -q "store-backend:sha-1111111" || fail "the tag pair must be started"
 refused "nothing to roll back to" --rollback
