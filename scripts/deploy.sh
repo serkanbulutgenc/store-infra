@@ -1,24 +1,39 @@
 #!/usr/bin/env bash
 # One-command deploy and rollback, run on the server from the store-infra checkout.
 #
+#   scripts/deploy.sh v1.4.0              that Release: its server files and its images
+#   scripts/deploy.sh --rollback          back to the images that were live before
+#
+# Until the first Release exists, images are named by tag, as before:
+#
 #   scripts/deploy.sh v1.4.0              api and web both at v1.4.0
 #   scripts/deploy.sh v1.4.0 v1.3.2       api and web at different tags
-#   scripts/deploy.sh --rollback          back to the tags that were live before
+#
+# A Release deploy fetches the tags, refuses a release this server may not take, checks it
+# out and hands over to the release's own copy of this script. Releases go one at a time,
+# passing over withdrawn ones; a new installation may take any.
 #
 # Steps: pull the images, start Postgres and Redis, run migrations with the NEW api
 # image, make sure the media volume belongs to the app user, restart everything on the
-# new tags and wait for healthchecks. If the restart does not come up healthy the
-# previous tags are started again. Elasticsearch (profile `search`) is optional: it is
-# started afterwards and only warns when unhealthy.
+# new images and wait for healthchecks, and recreate Caddy if its files changed. If a step
+# fails, the server files go back and, once containers were touched, the previous images
+# are started again. Elasticsearch (profile `search`) is optional: it is started
+# afterwards and only warns when unhealthy.
 #
 # Migrations must stay backwards compatible with the previous release for one deploy
 # (add before you use, drop only in a later release), because a rollback restarts the
 # old images against the already-migrated database and never un-migrates.
 #
-# State: .deploy/current and .deploy/previous hold "api_tag web_tag". .env is rewritten
-# so a plain `docker compose -f compose.yaml up -d` after a reboot uses the live tags.
+# State: .deploy/current and .deploy/previous hold "api_tag web_tag". On releases,
+# .deploy/release and previous-release name them and previous-checkout says what was
+# checked out before. .env is rewritten so a plain `docker compose -f compose.yaml up -d`
+# after a reboot uses the live images.
 # Test hooks: DOCKER overrides the docker binary, WAIT_TIMEOUT the healthcheck wait.
 set -euo pipefail
+
+# Checking out a release rewrites this file while bash runs it, so everything is in
+# functions that bash has read in full before it starts.
+main() {
 cd "$(dirname "$0")/.."
 
 DOCKER=${DOCKER:-docker}
@@ -32,9 +47,11 @@ die() { echo "deploy: $*" >&2; exit 1; }
 [ -f .env ] || die ".env is missing (cp .env.example .env, then scripts/init-env.sh)"
 mkdir -p "$STATE"
 
+env_value() { sed -n "s/^$1=//p" .env | tail -n1; }
+
 image_repo() { # image_repo API_IMAGE -> ghcr.io/acme/store-backend (tag stripped)
   local value
-  value=$(sed -n "s/^$1=//p" .env | tail -n1)
+  value=$(env_value "$1")
   [ -n "$value" ] || die "$1 is not set in .env"
   echo "${value%:*}"
 }
@@ -57,11 +74,11 @@ set_env() { # set_env KEY VALUE, rewriting .env in place (mode kept)
 # Elasticsearch is optional: started after the shop, never a reason to fail or roll back.
 SEARCH_SERVICE=elasticsearch
 
-start() { # start API_TAG WEB_TAG: bring the shop up on these tags
+start() { # start API_IMAGE WEB_IMAGE: bring the shop up on these images
   local services
   services=$(compose config --services) || return 1
   # shellcheck disable=SC2046  # one argument per service name
-  API_IMAGE="$API_REPO:$1" WEB_IMAGE="$WEB_REPO:$2" \
+  API_IMAGE=$1 WEB_IMAGE=$2 \
     compose up -d --remove-orphans --wait --wait-timeout "$WAIT_TIMEOUT" \
     $(grep -vx "$SEARCH_SERVICE" <<<"$services")
 }
@@ -72,23 +89,156 @@ start_search() { # with the `search` profile on, bring Elasticsearch up too
     echo "deploy: warning: Elasticsearch is not healthy; the shop is up without Search suggestions (see the runbook)" >&2
 }
 
-record() { # record API_TAG WEB_TAG: make these the live tags
-  if [ -f "$STATE/current" ] && [ "$(cat "$STATE/current")" != "$1 $2" ]; then
+record() { # record API_IMAGE WEB_IMAGE: make these the live images
+  if [ -f "$STATE/current" ] && [ "$(cat "$STATE/current")" != "${1##*:} ${2##*:}" ]; then
     cp "$STATE/current" "$STATE/previous"
   fi
-  echo "$1 $2" >"$STATE/current"
-  set_env API_IMAGE "$API_REPO:$1"
-  set_env WEB_IMAGE "$WEB_REPO:$2"
+  echo "${1##*:} ${2##*:}" >"$STATE/current"
+  set_env API_IMAGE "$1"
+  set_env WEB_IMAGE "$2"
 }
 
-API_REPO=$(image_repo API_IMAGE)
-WEB_REPO=$(image_repo WEB_IMAGE)
+record_release() { # record_release RELEASE BEFORE: what #334 rolls back to
+  local live
+  live=$(cat "$STATE/release" 2>/dev/null || true)
+  [ "$live" != "$1" ] || return 0
+  echo "$live" >"$STATE/previous-release" # empty: what came before was a pair of tags
+  echo "$2" >"$STATE/previous-checkout"
+  # A release may change only server files, so the pair moves along even when unchanged.
+  [ ! -f "$STATE/current" ] || cp "$STATE/current" "$STATE/previous"
+  echo "$1" >"$STATE/release"
+}
+
+older() { # older A B: A comes before B (an empty A comes before everything)
+  [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n1)" = "$1" ]
+}
+
+withdrawn() { grep -qxF -- "$1" <<<"$WITHDRAWN"; }
+
+next_release() { # next_release LIVE: the first release after it that is not withdrawn
+  local release
+  for release in $RELEASES; do
+    if older "$1" "$release" && ! withdrawn "$release"; then
+      echo "$release"
+      return 0
+    fi
+  done
+}
+
+check_release() { # check_release LIVE TARGET: refuse a target this server may not take
+  local next
+  grep -qxF -- "$2" <<<"$RELEASES" || die "there is no release $2"
+  [ "$1" != "$2" ] || return 0 # the live release may always be deployed again
+  if [ -n "$1" ] && older "$2" "$1"; then
+    die "$2 is older than the live $1; to go back one release use --rollback"
+  fi
+  next=$(next_release "$1")
+  if withdrawn "$2"; then die "$2 is withdrawn${next:+; the next one is $next}"; fi
+  # A new installation may take any release. A server that runs something takes the next one.
+  if [ -n "$1" ] || [ -f "$STATE/current" ]; then
+    [ "$2" = "$next" ] || die "one release at a time: the next one is $next"
+  fi
+}
+
+has_database() { # whether Compose already made this project's database volume
+  local project volumes
+  project=${COMPOSE_PROJECT_NAME:-$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' .env | tail -n1)}
+  volumes=$("$DOCKER" volume ls -q --filter "label=com.docker.compose.project=${project:-store}" \
+    --filter label=com.docker.compose.volume=postgres_data) || die "could not list the Docker volumes"
+  [ -n "$volumes" ]
+}
+
+release_images() { # release_images RELEASE: set API_REF and WEB_REF from its release file
+  local file
+  file=$(git show "refs/tags/$1:release.env")
+  API_REF=$(sed -n 's/^API_IMAGE=//p' <<<"$file")
+  WEB_REF=$(sed -n 's/^WEB_IMAGE=//p' <<<"$file")
+  [[ $API_REF == *:sha-* && $WEB_REF == *:sha-* ]] || die "release $1 does not name both images"
+}
+
+recreate_caddy() { # a changed Caddyfile is a new file: the running container keeps the old one
+  compose up -d --force-recreate --no-deps --wait --wait-timeout "$WAIT_TIMEOUT" caddy
+}
+
+# Undo a deploy that stopped partway. Set as the EXIT trap, so it also covers any step that
+# fails and an interrupted run.
+put_back() {
+  local status=$?
+  trap - EXIT
+  echo "deploy: the new release was not deployed" >&2
+  if [ -n "$BEFORE" ]; then
+    echo "deploy: putting the server files back to $BEFORE" >&2
+    git checkout --quiet "$BEFORE" || echo "deploy: could not put the server files back" >&2
+  fi
+  if [ -n "$TOUCHED" ] && [ -n "$OLD_API" ]; then
+    echo "deploy: restarting the previous release api=$OLD_API web=$OLD_WEB" >&2
+    start "$OLD_API" "$OLD_WEB" || echo "deploy: previous release did not come up either" >&2
+    [ -z "$CADDY" ] || recreate_caddy || echo "deploy: warning: Caddy was not recreated" >&2
+  fi
+  exit "$status"
+}
+
+deploy() { # deploy API_IMAGE WEB_IMAGE: pull, migrate, restart; BEFORE and CADDY are optional
+  TOUCHED="" OLD_API="" OLD_WEB=""
+  if [ -f "$STATE/current" ] || [ -f "$STATE/release" ]; then # something is running
+    OLD_API=$(env_value API_IMAGE)
+    OLD_WEB=$(env_value WEB_IMAGE)
+  fi
+  trap put_back EXIT
+
+  API_IMAGE=$1 WEB_IMAGE=$2 compose pull api worker beat web
+  TOUCHED=1
+  compose up -d --wait --wait-timeout "$WAIT_TIMEOUT" postgres redis
+  echo "== migrating"
+  API_IMAGE=$1 compose run --rm --no-deps api python manage.py migrate --noinput
+
+  # The media volume is shared with Caddy (read-only). If Caddy's mount creates it first, or
+  # a restore ran as root, it is root-owned and photo uploads fail with a 500 (PermissionError
+  # on media/products). Idempotent, so it runs on every deploy.
+  echo "== media volume ownership"
+  API_IMAGE=$1 compose run --rm --no-deps -u root api chown -R django:django /app/store_backend/media
+
+  echo "== restarting"
+  start "$1" "$2"
+  [ -z "$CADDY" ] || recreate_caddy
+  trap - EXIT
+}
+
+deploy_release() { # deploy_release RELEASE: the checkout is already at the release
+  local live
+  # From here on, whatever fails, the server files go back.
+  BEFORE=$DEPLOY_FROM CADDY="" TOUCHED="" OLD_API="" OLD_WEB=""
+  trap put_back EXIT
+  live=$(cat "$STATE/release" 2>/dev/null || true)
+  # From a tag pair, recreate Caddy regardless: a git pull may have replaced its file already.
+  if [ -f "$STATE/current" ] || [ -n "$live" ]; then
+    if [ -z "$live" ] || ! git diff --quiet "$BEFORE" HEAD -- caddy; then CADDY=1; fi
+  fi
+  release_images "$1"
+  echo "== deploying $1: api=$API_REF web=$WEB_REF"
+  deploy "$API_REF" "$WEB_REF"
+  record_release "$1" "$BEFORE"
+  record "$API_REF" "$WEB_REF"
+  rm -f "$STATE/installing"
+  start_search
+  echo "== deployed $1"
+}
+
+# The copy of the script that fetched and checked the release has handed over to this one,
+# the release's own. DEPLOY_FROM and the release name are all it passes on: every release
+# must keep accepting exactly that.
+if [ -n "${DEPLOY_FROM:-}" ]; then
+  deploy_release "$1"
+  exit 0
+fi
 
 if [ "${1:-}" = "--rollback" ]; then
+  API_REPO=$(image_repo API_IMAGE)
+  WEB_REPO=$(image_repo WEB_IMAGE)
   [ -f "$STATE/previous" ] || die "nothing to roll back to (no .deploy/previous)"
   read -r api_tag web_tag <"$STATE/previous"
   echo "== rolling back to api=$api_tag web=$web_tag"
-  start "$api_tag" "$web_tag" || die "rollback did not come up healthy; see: docker compose logs"
+  start "$API_REPO:$api_tag" "$WEB_REPO:$web_tag" || die "rollback did not come up healthy; see: docker compose logs"
   # Swap, so running --rollback twice flips back.
   cp "$STATE/current" "$STATE/swap"
   echo "$api_tag $web_tag" >"$STATE/current"
@@ -100,34 +250,52 @@ if [ "${1:-}" = "--rollback" ]; then
   exit 0
 fi
 
+git fetch --quiet --tags origin || die "could not fetch the releases"
+RELEASES=$(git tag --list 'v*' | while read -r tag; do
+  if [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && git cat-file -e "refs/tags/$tag:release.env" 2>/dev/null; then
+    echo "$tag"
+  fi
+done | sort -V)
+
+if [ -n "$RELEASES" ]; then
+  WITHDRAWN=$(for release in $RELEASES; do
+    git show "refs/tags/$release:release.env" | sed -n 's/^WITHDRAWS=//p' | tr ' ' '\n'
+  done)
+  live=$(cat "$STATE/release" 2>/dev/null || true)
+  next=$(next_release "$live")
+  [ $# -eq 1 ] || die "name one release${next:+; the next one is $next}"
+  target=$1
+  dirty=$(git status --porcelain --untracked-files=no)
+  [ -z "$dirty" ] || die "tracked files have local changes; nothing was touched:
+$dirty"
+  check_release "$live" "$target"
+  # No state at all is a new installation, unless there is already a database. The marker
+  # lets a first installation that failed be tried again.
+  if [ -z "$live" ] && [ ! -f "$STATE/current" ] && [ ! -f "$STATE/installing" ]; then
+    if has_database; then
+      die "this server has a database but no deploy state. Write the release it runs first: echo vX.Y.Z > $STATE/release"
+    fi
+    : >"$STATE/installing"
+  fi
+  before=$(git symbolic-ref -q --short HEAD || git rev-parse HEAD)
+  git checkout --quiet --detach "refs/tags/$target"
+  DEPLOY_FROM=$before exec scripts/deploy.sh "$target"
+fi
+
+# No Release exists yet: deploy by image tag.
 api_tag=${1:-}
 web_tag=${2:-$api_tag}
 check_tag "$api_tag"
 check_tag "$web_tag"
+API_REPO=$(image_repo API_IMAGE)
+WEB_REPO=$(image_repo WEB_IMAGE)
 
 echo "== deploying api=$api_tag web=$web_tag"
-API_IMAGE="$API_REPO:$api_tag" WEB_IMAGE="$WEB_REPO:$web_tag" compose pull api worker beat web
-compose up -d --wait --wait-timeout "$WAIT_TIMEOUT" postgres redis
-echo "== migrating"
-API_IMAGE="$API_REPO:$api_tag" compose run --rm --no-deps api python manage.py migrate --noinput
-
-# The media volume is shared with Caddy (read-only). If Caddy's mount creates it first, or
-# a restore ran as root, it is root-owned and photo uploads fail with a 500 (PermissionError
-# on media/products). Idempotent, so it runs on every deploy.
-echo "== media volume ownership"
-API_IMAGE="$API_REPO:$api_tag" compose run --rm --no-deps -u root api chown -R django:django /app/store_backend/media
-
-echo "== restarting"
-if ! start "$api_tag" "$web_tag"; then
-  echo "deploy: the new release did not come up healthy" >&2
-  if [ -f "$STATE/current" ]; then
-    read -r old_api old_web <"$STATE/current"
-    echo "deploy: restarting the previous release api=$old_api web=$old_web" >&2
-    start "$old_api" "$old_web" || echo "deploy: previous release did not come up either" >&2
-  fi
-  exit 1
-fi
-
-record "$api_tag" "$web_tag"
+BEFORE="" CADDY=""
+deploy "$API_REPO:$api_tag" "$WEB_REPO:$web_tag"
+record "$API_REPO:$api_tag" "$WEB_REPO:$web_tag"
 start_search
 echo "== deployed api=$api_tag web=$web_tag"
+}
+
+main "$@"; exit

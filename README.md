@@ -46,7 +46,7 @@ docker compose -f compose.yaml up -d
 
 ## Deploy
 
-`scripts/deploy.sh <tag>` pulls, migrates and restarts; `scripts/deploy.sh --rollback` returns to the previous tags. `scripts/server-baseline.sh` hardens a new VPS and `scripts/check-ports.sh <host>` verifies only 22, 80 and 443 are open. See `docs/runbook.md`.
+`scripts/deploy.sh <release>` checks out that Release's server files, pulls its images, migrates and restarts (until the first Release exists, it takes image tags); `scripts/deploy.sh --rollback` returns to the previous images. `scripts/server-baseline.sh` hardens a new VPS and `scripts/check-ports.sh <host>` verifies only 22, 80 and 443 are open. See `docs/runbook.md`.
 
 ## Releases
 
@@ -58,7 +58,7 @@ A Release is one numbered version of the whole app (ADR 0004): a `vX.Y.Z` tag he
 
 The workflow tags only after e2e passes on the two images, using the compose files and tests of the `main` commit being released, then creates the GitHub release. The tagged commit is on no branch. If creating the GitHub release fails after the tag was pushed, create it by hand (`gh release create vX.Y.Z --verify-tag`); running the workflow again makes the next number.
 
-`scripts/deploy.sh` does not read releases yet (store-infra#333): until the first Release is deployed, the apps are released as in the runbook.
+Until the first Release is made, the apps are released and deployed as in the runbook.
 
 ## Launch tasks
 
