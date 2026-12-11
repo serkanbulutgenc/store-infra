@@ -73,19 +73,38 @@ TODO: `_dmarc` record, starting at `p=none` with a reporting mailbox, tightening
 **Deploy** (on the server, as the deploy user, outside trading hours):
 
 ```sh
+cd ~/store-infra
+scripts/deploy.sh v0.21.0             # a Release: its server files and images. No git pull
+```
+
+A Release is a tag in this repo (see "Releases" in the README). The script fetches the tags, checks the release out and hands over to that release's copy of itself. It refuses:
+
+- a name that is not a release, including `sha-` tags and `latest`;
+- skipping a release (the message names the next one), going back to an older one, or a withdrawn one. Withdrawn releases are passed over. A new installation may take any release that is not withdrawn, and the live release may always be deployed again;
+- tracked files with local changes (`git status` shows them). Nothing is overwritten.
+
+The checkout then sits on the release's tag, not on `main`: do not `git pull` there. The backup and alert scripts run from this checkout, so a fix to them reaches a server with the next release. If `.deploy/` is lost on a live server, the script refuses to treat it as new; write the release it runs first (`mkdir -p .deploy && echo vX.Y.Z > .deploy/release`).
+
+**Until the first Release exists**, update the server files and name image tags:
+
+```sh
 cd ~/store-infra && git pull
 scripts/deploy.sh v1.4.0              # api and web on the same tag
 scripts/deploy.sh sha-1a2b3c4 v1.3.2  # or on different tags
 ```
 
-It pulls the images, starts Postgres and Redis, runs `manage.py migrate` with the new api image, makes sure the `media` volume is owned by the app user (a root-owned volume makes photo uploads fail with a 500), restarts everything and waits for healthchecks (the optional Elasticsearch is started afterwards and only warns, see "Search suggestions"). If the restart is not healthy it starts the previous release again and exits non-zero. Brief downtime during the restart is accepted. The live tags are in `.deploy/current` and `.env`.
+**Moving a server to its first release** (store-infra#336): check that `git status` shows no changed tracked file, `git pull` one last time to get this script, then `scripts/deploy.sh <first release>`.
+
+Either way it pulls the images, starts Postgres and Redis, runs `manage.py migrate` with the new api image, makes sure the `media` volume is owned by the app user (a root-owned volume makes photo uploads fail with a 500), restarts everything and waits for healthchecks (the optional Elasticsearch is started afterwards and only warns, see "Search suggestions"). A release that changes `caddy/` also recreates Caddy, which drops connections for a few seconds. If any step fails, the script exits non-zero, puts the old server files back and, once containers were touched, starts the previous images again. Brief downtime during the restart is accepted. The live tags are in `.deploy/current` and `.env`, the live release in `.deploy/release`.
 
 **Rollback:**
 
 ```sh
 scripts/deploy.sh --rollback          # the tags that were live before; running it again flips back
-scripts/deploy.sh v1.3.2              # or deploy any earlier tag by name
+scripts/deploy.sh v1.3.2              # or, before the first Release, any earlier tag by name
 ```
+
+On releases, `--rollback` still restores only the images, not the server files or the release name (store-infra#334).
 
 A rollback restarts the old images and does not run migrations backwards. So every migration must work with the previous release for one deploy: add columns and tables nullable or defaulted before the code uses them, and drop or rename only in a later release once nothing reads them. A release that breaks this rule cannot be rolled back; restore from backup instead.
 
@@ -93,7 +112,7 @@ A rollback restarts the old images and does not run migrations backwards. So eve
 
 **Suppliers removal, second release** (store-infra#282, backend `store_catalog` 0044). It drops the Supplier table, the Products' supplier columns and the old fetch period in hours for good. Take a database backup first (`scripts/backup.sh`, note the file). `--rollback` to `v0.16.0` or later is safe; never go back to `v0.15.0` or earlier, which still reads these.
 
-`scripts/test-deploy.sh` checks the script's flow (deploy, second deploy, rollback, failed start, refused `latest`, the optional Elasticsearch, an unreadable Compose configuration) against a fake docker and runs inside `scripts/check.sh`.
+`scripts/test-deploy.sh` checks the script's flow (tag and release deploys, the order of releases and the refusals, rollback, failures at each step, the Caddy recreate, the optional Elasticsearch) on a throwaway git clone against a fake docker, and runs inside `scripts/check.sh`.
 
 ## Backups and restore drill
 
@@ -137,7 +156,7 @@ scripts/restore.sh /dev/shm/store-backup.key            # latest backup; --date 
 shred -u /dev/shm/store-backup.key
 ```
 
-It downloads and decrypts the latest database and media chain, builds a scratch Compose project (`store-restore`, separate volumes, Caddy on `127.0.0.1:8081`, the live stack untouched), loads the data, starts every service and checks `/health`, the storefront through Caddy, applied migrations and media file count, then removes the scratch stack. `worker` and `beat` are deliberately not started, so the drill cannot send mail or call live APIs with the production credentials. Needs enough free disk for a second copy of the data. To restore for real after a disaster: provision a server (see Server baseline), run `scripts/deploy.sh <tag>` to get an empty stack, then load the dump into its `postgres` and untar the media chain into the `media` volume the way `scripts/restore.sh` does.
+It downloads and decrypts the latest database and media chain, builds a scratch Compose project (`store-restore`, separate volumes, Caddy on `127.0.0.1:8081`, the live stack untouched), loads the data, starts every service and checks `/health`, the storefront through Caddy, applied migrations and media file count, then removes the scratch stack. `worker` and `beat` are deliberately not started, so the drill cannot send mail or call live APIs with the production credentials. Needs enough free disk for a second copy of the data. To restore for real after a disaster: provision a server (see Server baseline), run `scripts/deploy.sh <release the store ran>` to get an empty stack (before the first Release, `<tag>`), then load the dump into its `postgres` and untar the media chain into the `media` volume the way `scripts/restore.sh` does.
 
 **Drill log** (add a line per drill: date, backup used, who, result, time taken, problems):
 
@@ -365,7 +384,7 @@ Provision a VPS (2 vCPU, 8 GB, 40 GB SSD, EU region; see "Server layout") with D
 
 1. As root: `git clone` this repo, then `DEPLOY_USER=deploy scripts/server-baseline.sh`. Keep the root session open.
 2. In a new terminal, confirm `ssh deploy@<server>` works. Only then close the root session.
-3. As `deploy`: clone the repo, `cp .env.example .env`, set `SITE_ADDRESS`, `API_IMAGE`, `WEB_IMAGE` (owner part), run `scripts/init-env.sh`, fill the env files, `docker login ghcr.io` if needed, then `scripts/deploy.sh <tag>` for the first release.
+3. As `deploy`: clone the repo, `cp .env.example .env`, set `SITE_ADDRESS`, run `scripts/init-env.sh`, fill the env files, then `scripts/deploy.sh <latest release>`, which writes `API_IMAGE` and `WEB_IMAGE` itself. Before the first Release, set the owner part of those two, `docker login ghcr.io` if needed, and run `scripts/deploy.sh <tag>`.
 
 The script sets: SSH keys only (no passwords, no root login, 3 tries), ufw allowing 22, 80, 443 (and 443/udp for HTTP/3), unattended security updates, fail2ban on sshd (4 failures in 10 minutes, 1 hour ban), Docker Engine. It is safe to re-run. Docker-published ports bypass ufw, so the guard is that only `caddy` publishes ports (`scripts/check.sh` asserts it).
 

@@ -90,4 +90,4 @@ systemctl restart fail2ban
 
 echo "== done"
 echo "Test a NEW terminal now: ssh $DEPLOY_USER@<server>, before closing this session."
-echo "Then: git clone store-infra as $DEPLOY_USER, scripts/init-env.sh, scripts/deploy.sh <tag>."
+echo "Then: git clone store-infra as $DEPLOY_USER, scripts/init-env.sh, scripts/deploy.sh <release>."

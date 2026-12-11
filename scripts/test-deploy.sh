@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
-# Exercises scripts/deploy.sh against a fake docker: deploy, second deploy, rollback,
-# rollback of a failed start and the refusals. Needs no Docker daemon.
+# Exercises scripts/deploy.sh against a fake docker, on a throwaway "server" clone of a
+# throwaway origin repo: tag deploys (before the first Release), release deploys, rollback,
+# failures and the refusals. Needs no network or Docker daemon.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/scripts"
-cp "$here/scripts/deploy.sh" "$work/scripts/"
-cp "$here/.env.example" "$work/.env"
-touch "$work/compose.yaml"
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+export GIT_CONFIG_GLOBAL=/dev/null
+upstream=$work/upstream
+server=$work/server
+log=$work/log
 cat >"$work/fake-docker" <<'FAKE'
 #!/usr/bin/env bash
-echo "$* | API_IMAGE=${API_IMAGE:-} WEB_IMAGE=${WEB_IMAGE:-}" >>"$FAKE_LOG"
+at=$(git tag --points-at HEAD 2>/dev/null | head -n1)
+echo "$* | API_IMAGE=${API_IMAGE:-} WEB_IMAGE=${WEB_IMAGE:-} | AT=${at:-main}" >>"$FAKE_LOG"
+if [ "$1 $2" = "volume ls" ]; then echo "${PG_VOLUME:-}"; exit 0; fi
 if [[ "$*" == *"config --services"* ]]; then
   [ -z "${FAIL_CONFIG:-}" ] || exit 1
   printf '%s\n' caddy web api worker beat postgres redis ${SEARCH:+elasticsearch}
@@ -23,79 +27,338 @@ if [[ -n "${SEARCH_BROKEN:-}" && "$*" == *" up -d "* ]]; then
   if [[ "$named" != *" "* || "$named" == *elasticsearch* ]]; then exit 1; fi
 fi
 if [[ "$*" == *"up -d --remove-orphans"* && -n "${FAIL_ON:-}" && "${API_IMAGE:-}" == *"$FAIL_ON" ]]; then exit 1; fi
+if [[ -n "${FAIL_STEP:-}" && "$*" == *"$FAIL_STEP"* && "${API_IMAGE:-}" == *"${FAIL_STEP_ON:-}" ]]; then exit 1; fi
 FAKE
 chmod +x "$work/fake-docker"
-export DOCKER="$work/fake-docker" FAKE_LOG="$work/log"
-cd "$work"
+export DOCKER="$work/fake-docker" FAKE_LOG="$log"
 
-fail() { echo "FAIL: $*"; echo "--- log"; cat "$FAKE_LOG" 2>/dev/null; exit 1; }
+fail() { echo "FAIL: $*"; echo "--- log"; cat "$log" 2>/dev/null; echo "--- stderr"; cat "$work/err" 2>/dev/null; exit 1; }
+
+world() { # a fresh origin and a server cloned from it, before any release exists
+  cd "$work"
+  rm -rf "$upstream" "$server" "$log" "$work/err"
+  git init -q -b main "$upstream"
+  mkdir -p "$upstream/scripts" "$upstream/caddy"
+  cp "$here/scripts/deploy.sh" "$upstream/scripts/"
+  cp "$here/.env.example" "$upstream/"
+  cp "$here/.gitignore" "$upstream/"
+  echo "services: {}" >"$upstream/compose.yaml"
+  echo ":80" >"$upstream/caddy/Caddyfile"
+  git -C "$upstream" add -A
+  git -C "$upstream" commit -qm main
+  git clone -q "$upstream" "$server"
+  cd "$server"
+  cp .env.example .env
+}
+
+release() { # release NAME API WEB [WITHDRAWS]: as the workflow does, a commit on no branch.
+  # An empty WEB leaves its line out of the release file.
+  # EDIT holds shell commands that change the server files of this release only.
+  (
+    cd "$upstream"
+    git checkout -q --detach main
+    eval "${EDIT:-}"
+    {
+      echo "API_IMAGE=ghcr.io/acme/store-backend:$2"
+      [ -z "$3" ] || echo "WEB_IMAGE=ghcr.io/acme/store-frontend:$3"
+      printf 'WITHDRAWS=%s\nROLLBACK=yes\n' "${4:-}"
+    } >release.env
+    git add -A
+    git commit -qm "Release $1"
+    git tag "$1"
+    git checkout -q main
+  )
+}
+
 live() { sed -n 's/^API_IMAGE=//p' .env; }
 expect_live() { [ "$(live)" = "$1" ] || fail "expected live $1, got $(live)"; }
+state() { cat ".deploy/$1" 2>/dev/null || true; }
+expect_state() { [ "$(state "$1")" = "$2" ] || fail ".deploy/$1 should be '$2', not '$(state "$1")'"; }
+at() { git tag --points-at HEAD | head -n1; }
+expect_at() { [ "$(at)" = "$1" ] || fail "checkout should be at $1, not '$(at)'"; }
 
+# --- Before the first Release: deploys by image tag, as before ------------------------------
+world
 scripts/deploy.sh v1 >/dev/null
 expect_live ghcr.io/OWNER/store-backend:v1
-grep -q "run --rm --no-deps api python manage.py migrate --noinput" log || fail "no migrate"
-migrate_line=$(grep -n "migrate" log | head -1 | cut -d: -f1)
-restart_line=$(grep -n "remove-orphans" log | head -1 | cut -d: -f1)
+grep -q "run --rm --no-deps api python manage.py migrate --noinput" "$log" || fail "no migrate"
+migrate_line=$(grep -n "migrate" "$log" | head -1 | cut -d: -f1)
+restart_line=$(grep -n "remove-orphans" "$log" | head -1 | cut -d: -f1)
 [ "$migrate_line" -lt "$restart_line" ] || fail "migrate must run before the restart"
 
-chown_line=$(grep -n "run --rm --no-deps -u root api chown -R django:django /app/store_backend/media" log | head -1 | cut -d: -f1)
+chown_line=$(grep -n "run --rm --no-deps -u root api chown -R django:django /app/store_backend/media" "$log" | head -1 | cut -d: -f1)
 [ -n "$chown_line" ] || fail "no media ownership fix"
 [ "$migrate_line" -lt "$chown_line" ] && [ "$chown_line" -lt "$restart_line" ] || fail "chown must run after migrate and before the restart"
 
 scripts/deploy.sh v2 >/dev/null
 expect_live ghcr.io/OWNER/store-backend:v2
-[ "$(cat .deploy/previous)" = "v1 v1" ] || fail "previous should be v1"
+expect_state previous "v1 v1"
 
 scripts/deploy.sh --rollback >/dev/null
 expect_live ghcr.io/OWNER/store-backend:v1
-[ "$(cat .deploy/current)" = "v1 v1" ] || fail "current should be v1 after rollback"
-grep -c "migrate" log | grep -qx 2 || fail "rollback must not migrate"
-grep -c "chown" log | grep -qx 2 || fail "rollback must not touch media ownership"
+expect_state current "v1 v1"
+grep -c "migrate" "$log" | grep -qx 2 || fail "rollback must not migrate"
+grep -c "chown" "$log" | grep -qx 2 || fail "rollback must not touch media ownership"
 scripts/deploy.sh --rollback >/dev/null
 expect_live ghcr.io/OWNER/store-backend:v2
 
-: >log
+: >"$log"
 if FAIL_ON=:v3 scripts/deploy.sh v3 >/dev/null 2>&1; then fail "a failed start must fail the deploy"; fi
 expect_live ghcr.io/OWNER/store-backend:v2
-[ "$(cat .deploy/current)" = "v2 v2" ] || fail "state must not advance on failure"
-tail -n1 log | grep -q "API_IMAGE=ghcr.io/OWNER/store-backend:v2" || fail "previous release not restarted"
+expect_state current "v2 v2"
+tail -n1 "$log" | grep -q "API_IMAGE=ghcr.io/OWNER/store-backend:v2" || fail "previous release not restarted"
+
+for step in "pull api" "migrate --noinput" "chown -R"; do
+  : >"$log"
+  if FAIL_STEP=$step FAIL_STEP_ON=:v3 scripts/deploy.sh v3 >/dev/null 2>&1; then fail "a failed '$step' must fail the deploy"; fi
+  expect_live ghcr.io/OWNER/store-backend:v2
+  expect_state current "v2 v2"
+  if grep "remove-orphans" "$log" | grep -q ":v3"; then fail "after a failed '$step' the new images must not start"; fi
+done
 
 # Search suggestions are optional: Elasticsearch starts after the shop and never decides
 # whether a release is healthy.
 shop="up -d --remove-orphans --wait --wait-timeout 180 caddy web api worker beat postgres redis |"
 search="up -d --wait --wait-timeout 180 elasticsearch |"
 
-: >log
+: >"$log"
 scripts/deploy.sh v4 >/dev/null
-grep -qF "$shop" log || fail "every service must be named when the profile is off"
-if grep -q "up -d.*elasticsearch" log; then fail "profile off: Elasticsearch must not be started"; fi
+grep -qF "$shop" "$log" || fail "every service must be named when the profile is off"
+if grep -q "up -d.*elasticsearch" "$log"; then fail "profile off: Elasticsearch must not be started"; fi
 
-: >log
-SEARCH=1 scripts/deploy.sh v5 >/dev/null 2>err || fail "deploy with search"
-grep -qF "$shop" log || fail "the shop must be waited for without Elasticsearch"
-shop_line=$(grep -nF "$shop" log | head -1 | cut -d: -f1)
-search_line=$(grep -nF "$search" log | head -1 | cut -d: -f1)
+: >"$log"
+SEARCH=1 scripts/deploy.sh v5 >/dev/null 2>"$work/err" || fail "deploy with search"
+grep -qF "$shop" "$log" || fail "the shop must be waited for without Elasticsearch"
+shop_line=$(grep -nF "$shop" "$log" | head -1 | cut -d: -f1)
+search_line=$(grep -nF "$search" "$log" | head -1 | cut -d: -f1)
 [ -n "$search_line" ] && [ "$shop_line" -lt "$search_line" ] || fail "Elasticsearch must start after the shop"
-if grep -qi "warning" err; then fail "a healthy Elasticsearch must not warn"; fi
+if grep -qi "warning" "$work/err"; then fail "a healthy Elasticsearch must not warn"; fi
 
-: >log
-SEARCH=1 SEARCH_BROKEN=1 scripts/deploy.sh v6 >/dev/null 2>err || fail "a broken Elasticsearch must not fail a deploy"
+: >"$log"
+SEARCH=1 SEARCH_BROKEN=1 scripts/deploy.sh v6 >/dev/null 2>"$work/err" || fail "a broken Elasticsearch must not fail a deploy"
 expect_live ghcr.io/OWNER/store-backend:v6
-[ "$(cat .deploy/current)" = "v6 v6" ] || fail "state must advance despite a broken Elasticsearch"
-grep -qi "warning.*Elasticsearch" err || fail "a broken Elasticsearch must be reported"
+expect_state current "v6 v6"
+grep -qi "warning.*Elasticsearch" "$work/err" || fail "a broken Elasticsearch must be reported"
 
-SEARCH=1 SEARCH_BROKEN=1 scripts/deploy.sh --rollback >/dev/null 2>err || fail "a broken Elasticsearch must not fail a rollback"
+SEARCH=1 SEARCH_BROKEN=1 scripts/deploy.sh --rollback >/dev/null 2>"$work/err" || fail "a broken Elasticsearch must not fail a rollback"
 expect_live ghcr.io/OWNER/store-backend:v5
-grep -qi "warning.*Elasticsearch" err || fail "rollback must report a broken Elasticsearch"
+grep -qi "warning.*Elasticsearch" "$work/err" || fail "rollback must report a broken Elasticsearch"
 
-: >log
+: >"$log"
 if FAIL_CONFIG=1 scripts/deploy.sh v7 >/dev/null 2>&1; then fail "an unreadable Compose configuration must fail the deploy"; fi
 expect_live ghcr.io/OWNER/store-backend:v5
-if grep -q "remove-orphans" log; then fail "nothing must be restarted without the service list"; fi
+if grep -q "remove-orphans" "$log"; then fail "nothing must be restarted without the service list"; fi
 
 if scripts/deploy.sh latest >/dev/null 2>&1; then fail "latest must be refused"; fi
 if scripts/deploy.sh >/dev/null 2>&1; then fail "a tag is required"; fi
 rm -rf .deploy
 if scripts/deploy.sh --rollback >/dev/null 2>&1; then fail "rollback needs history"; fi
+
+# --- Release deploys ------------------------------------------------------------------------
+# The releases are published after the server was cloned, so the deploy has to fetch them.
+world
+release v0.21.0 sha-aaaaaaa sha-bbbbbbb
+scripts/deploy.sh v0.21.0 >/dev/null 2>"$work/err" || fail "first release on a new server"
+expect_at v0.21.0
+expect_live ghcr.io/acme/store-backend:sha-aaaaaaa
+grep -qx "WEB_IMAGE=ghcr.io/acme/store-frontend:sha-bbbbbbb" .env || fail ".env must keep the web image"
+expect_state release v0.21.0
+expect_state current "sha-aaaaaaa sha-bbbbbbb"
+grep -q "pull api worker beat web | API_IMAGE=ghcr.io/acme/store-backend:sha-aaaaaaa WEB_IMAGE=ghcr.io/acme/store-frontend:sha-bbbbbbb" "$log" || fail "must pull the release's images"
+grep -q "migrate --noinput | API_IMAGE=ghcr.io/acme/store-backend:sha-aaaaaaa" "$log" || fail "no migrate"
+
+# The release's own deploy.sh finishes the upgrade.
+first=$(git rev-parse HEAD)
+EDIT='sed -i "s/^main() {\$/main() {\n  echo handed over to v0.21.9/" scripts/deploy.sh' release v0.21.9 sha-ccccccc sha-bbbbbbb
+scripts/deploy.sh v0.21.9 >"$work/out" 2>"$work/err" || fail "upgrade"
+grep -qx "handed over to v0.21.9" "$work/out" || fail "the new copy of deploy.sh must take over"
+expect_at v0.21.9
+expect_live ghcr.io/acme/store-backend:sha-ccccccc
+expect_state release v0.21.9
+expect_state previous-release v0.21.0
+expect_state previous-checkout "$first"
+expect_state previous "sha-aaaaaaa sha-bbbbbbb"
+
+# A release that changes only server files still moves the previous release along.
+second=$(git rev-parse HEAD)
+release v0.21.10 sha-ccccccc sha-bbbbbbb
+scripts/deploy.sh v0.21.10 >/dev/null 2>"$work/err" || fail "upgrade to a release with the same images"
+expect_state previous-release v0.21.9
+expect_state previous-checkout "$second"
+expect_state previous "sha-ccccccc sha-bbbbbbb"
+
+# The live release may be deployed again; what came before it is not forgotten.
+scripts/deploy.sh v0.21.10 >/dev/null 2>"$work/err" || fail "the live release may be deployed again"
+expect_state previous-release v0.21.9
+expect_state previous-checkout "$second"
+
+# --- Refusals -------------------------------------------------------------------------------
+refused() { # refused WHAT ARG...: the deploy stops, says WHAT, and touches nothing
+  local what=$1 head
+  shift
+  head=$(git rev-parse HEAD)
+  cp .env "$work/env.before"
+  : >"$log"
+  if scripts/deploy.sh "$@" >/dev/null 2>"$work/err"; then fail "'$*' must be refused"; fi
+  grep -qF -- "$what" "$work/err" || fail "'$*' should say: $what"
+  [ "$(git rev-parse HEAD)" = "$head" ] || fail "'$*' must not move the checkout"
+  cmp -s .env "$work/env.before" || fail "'$*' must not change .env"
+  if grep -qE "pull|up -d|run --rm" "$log"; then fail "'$*' must not touch the containers"; fi
+}
+
+# The first release is the lowest version, not the first name.
+world
+release v0.21.9 sha-aaaaaaa sha-bbbbbbb
+release v0.21.10 sha-ccccccc sha-bbbbbbb
+mkdir .deploy
+echo "sha-1111111 sha-2222222" >.deploy/current
+refused "next one is v0.21.9" v0.21.10
+# One release at a time, in version order (.10 comes after .9).
+world
+release v0.21.9 sha-aaaaaaa sha-bbbbbbb
+release v0.21.10 sha-ccccccc sha-bbbbbbb
+release v0.21.11 sha-ddddddd sha-bbbbbbb
+scripts/deploy.sh v0.21.9 >/dev/null 2>"$work/err" || fail "a new server may take an older release"
+refused "next one is v0.21.10" v0.21.11
+refused "no release v9.9.9" v9.9.9
+refused "no release sha-eeeeeee" sha-eeeeeee
+refused "no release latest" latest
+refused "name one release" sha-eeeeeee sha-fffffff
+refused "name one release"
+scripts/deploy.sh v0.21.10 >/dev/null 2>"$work/err" || fail "the next release"
+refused "older than the live v0.21.10" v0.21.9
+
+# Local changes to tracked files stop the deploy, also when git could carry them over.
+echo "# mine" >>caddy/Caddyfile
+refused "caddy/Caddyfile" v0.21.11
+grep -qx "# mine" caddy/Caddyfile || fail "a local change must not be overwritten"
+git checkout -q caddy/Caddyfile
+: >untracked-note
+scripts/deploy.sh v0.21.11 >/dev/null 2>"$work/err" || fail "an untracked file is no reason to stop"
+
+# A withdrawn release is passed over, wherever it was withdrawn.
+world
+release v0.21.0 sha-aaaaaaa sha-bbbbbbb
+release v0.22.0 sha-ccccccc sha-bbbbbbb
+release v0.22.1 sha-ddddddd sha-bbbbbbb
+release v0.22.2 sha-eeeeeee sha-bbbbbbb v0.22.0
+scripts/deploy.sh v0.21.0 >/dev/null 2>"$work/err" || fail "first release"
+refused "v0.22.0 is withdrawn" v0.22.0
+refused "next one is v0.22.1" v0.22.2
+scripts/deploy.sh v0.22.1 >/dev/null 2>"$work/err" || fail "pass over a withdrawn release"
+release v0.22.3 sha-fffffff sha-bbbbbbb v0.22.1
+scripts/deploy.sh v0.22.1 >/dev/null 2>"$work/err" || fail "the live release may be deployed again after being withdrawn"
+scripts/deploy.sh v0.22.2 >/dev/null 2>"$work/err" || fail "leave a withdrawn release"
+
+# A server still on a pair of image tags may go to the first release only.
+world
+release v0.21.0 sha-aaaaaaa sha-bbbbbbb
+release v0.22.0 sha-ccccccc sha-bbbbbbb v0.21.0
+release v0.22.1 sha-ddddddd sha-bbbbbbb
+mkdir .deploy
+echo "sha-1111111 v0.20.1" >.deploy/current
+refused "next one is v0.22.0" v0.22.1
+scripts/deploy.sh v0.22.0 >/dev/null 2>"$work/err" || fail "from a tag pair to the first release"
+expect_state release v0.22.0
+expect_state previous "sha-1111111 v0.20.1"
+expect_state previous-release ""
+expect_state previous-checkout main
+
+# A store whose deploy state was lost is not a new installation.
+world
+release v0.21.0 sha-aaaaaaa sha-bbbbbbb
+PG_VOLUME=store_postgres_data refused ".deploy/release" v0.21.0
+grep -q "volume ls -q --filter label=com.docker.compose.project=store --filter label=com.docker.compose.volume=postgres_data" "$log" || fail "must look for this project's database volume"
+
+# A first installation that failed has a database volume, and may still be tried again.
+if FAIL_ON=:sha-aaaaaaa scripts/deploy.sh v0.21.0 >/dev/null 2>&1; then fail "the failed first start must fail the deploy"; fi
+PG_VOLUME=store_postgres_data scripts/deploy.sh v0.21.0 >/dev/null 2>"$work/err" || fail "retry a failed first installation"
+expect_state release v0.21.0
+[ ! -e .deploy/installing ] || fail "the installation is over"
+
+# --- Failures put the server back -------------------------------------------------------------
+shop_up="up -d --remove-orphans"
+caddy_up="up -d --force-recreate --no-deps --wait --wait-timeout 180 caddy |"
+old_start="API_IMAGE=ghcr.io/acme/store-backend:sha-aaaaaaa WEB_IMAGE=ghcr.io/acme/store-frontend:sha-bbbbbbb | AT=v0.21.0"
+world
+release v0.21.0 sha-aaaaaaa sha-bbbbbbb
+EDIT='echo "# new" >>caddy/Caddyfile; echo "# new" >>compose.yaml' release v0.22.0 sha-ccccccc sha-bbbbbbb
+scripts/deploy.sh v0.21.0 >/dev/null 2>"$work/err" || fail "first release"
+if grep -q -- "--force-recreate" "$log"; then fail "a new installation needs no Caddy recreate"; fi
+cp .env "$work/env.before"
+put_back() { # put_back WHAT: after a failed upgrade nothing says v0.22.0 any more
+  expect_at v0.21.0
+  cmp -s .env "$work/env.before" || fail "$1: .env must keep the live images"
+  expect_state release v0.21.0
+  expect_state current "sha-aaaaaaa sha-bbbbbbb"
+  expect_state previous-release ""
+}
+
+: >"$log"
+if FAIL_STEP="pull api" scripts/deploy.sh v0.22.0 >/dev/null 2>&1; then fail "a failed pull must fail the deploy"; fi
+put_back "failed pull"
+if grep -q "up -d" "$log"; then fail "nothing was touched, so nothing is restarted"; fi
+
+for step in "migrate --noinput" "$shop_up" "--force-recreate"; do
+  : >"$log"
+  if FAIL_STEP=$step FAIL_STEP_ON=$([ "$step" = --force-recreate ] || echo sha-ccccccc) \
+    scripts/deploy.sh v0.22.0 >/dev/null 2>"$work/err"; then fail "a failed '$step' must fail the deploy"; fi
+  put_back "failed '$step'"
+  grep "$shop_up" "$log" | tail -n1 | grep -qF "$old_start" || fail "after a failed '$step': old images, started with the old server files"
+done
+
+# A release file that does not name both images stops the upgrade before anything runs.
+release v0.22.1 sha-ccccccc ""
+scripts/deploy.sh v0.22.0 >/dev/null 2>"$work/err" || fail "upgrade"
+cp .env "$work/env.before"
+: >"$log"
+if scripts/deploy.sh v0.22.1 >/dev/null 2>"$work/err"; then fail "a release without a web image must be refused"; fi
+grep -qF "does not name both images" "$work/err" || fail "should say the release file is incomplete"
+expect_at v0.22.0
+cmp -s .env "$work/env.before" || fail "incomplete release: .env must keep the live images"
+expect_state release v0.22.0
+if grep -qE "pull|up -d|run --rm" "$log"; then fail "incomplete release: the containers must not be touched"; fi
+
+world
+release v0.21.0 sha-aaaaaaa sha-bbbbbbb
+EDIT='echo "# new" >>caddy/Caddyfile; echo "# new" >>compose.yaml' release v0.22.0 sha-ccccccc sha-bbbbbbb
+scripts/deploy.sh v0.21.0 >/dev/null 2>"$work/err" || fail "first release"
+
+# A changed Caddyfile only takes effect in a new container, in both directions.
+: >"$log"
+if FAIL_ON=:sha-ccccccc scripts/deploy.sh v0.22.0 >/dev/null 2>&1; then fail "a failed start must fail the deploy"; fi
+grep -F -- "$caddy_up" "$log" | grep -q "AT=v0.21.0" || fail "Caddy must be recreated from the old files"
+
+: >"$log"
+scripts/deploy.sh v0.22.0 >/dev/null 2>"$work/err" || fail "upgrade with a new Caddyfile"
+grep -F -- "$caddy_up" "$log" | grep -q "AT=v0.22.0" || fail "Caddy must be recreated from the new files"
+shop_line=$(grep -n -- "$shop_up" "$log" | head -1 | cut -d: -f1)
+caddy_line=$(grep -nF -- "$caddy_up" "$log" | head -1 | cut -d: -f1)
+[ "$shop_line" -lt "$caddy_line" ] || fail "Caddy is recreated after the shop is up"
+
+release v0.22.1 sha-ddddddd sha-bbbbbbb
+git -C "$upstream" show v0.22.1:caddy/Caddyfile | grep -q "# new" && fail "test setup: v0.22.1 changes the Caddyfile back"
+EDIT='echo "# new" >>caddy/Caddyfile; echo "# new" >>compose.yaml' release v0.22.2 sha-ddddddd sha-bbbbbbb
+EDIT='echo "# new" >>caddy/Caddyfile; echo "# new" >>compose.yaml' release v0.22.3 sha-eeeeeee sha-bbbbbbb
+scripts/deploy.sh v0.22.1 >/dev/null 2>"$work/err" || fail "upgrade"
+scripts/deploy.sh v0.22.2 >/dev/null 2>"$work/err" || fail "upgrade"
+: >"$log"
+scripts/deploy.sh v0.22.3 >/dev/null 2>"$work/err" || fail "upgrade"
+if grep -q -- "--force-recreate" "$log"; then fail "an unchanged Caddyfile needs no recreate"; fi
+
+# A server leaving its tag pair: back on its branch after a failure, and a fresh Caddy
+# afterwards, because a git pull may have replaced the Caddyfile under the running one.
+world
+release v0.21.0 sha-aaaaaaa sha-bbbbbbb
+mkdir .deploy
+echo "sha-1111111 sha-2222222" >.deploy/current
+sed -i 's|^API_IMAGE=.*|API_IMAGE=ghcr.io/acme/store-backend:sha-1111111|; s|^WEB_IMAGE=.*|WEB_IMAGE=ghcr.io/acme/store-frontend:sha-2222222|' .env
+: >"$log"
+if FAIL_ON=:sha-aaaaaaa scripts/deploy.sh v0.21.0 >/dev/null 2>&1; then fail "a failed start must fail the deploy"; fi
+[ "$(git symbolic-ref --short HEAD)" = main ] || fail "the server must be back on its branch"
+grep "$shop_up" "$log" | tail -n1 | grep -q "store-backend:sha-1111111" || fail "the tag pair must be restarted"
+: >"$log"
+scripts/deploy.sh v0.21.0 >/dev/null 2>"$work/err" || fail "from a tag pair"
+grep -qF -- "$caddy_up" "$log" || fail "Caddy must be recreated when leaving the tag pair"
+
 echo OK
