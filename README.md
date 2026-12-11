@@ -48,6 +48,18 @@ docker compose -f compose.yaml up -d
 
 `scripts/deploy.sh <tag>` pulls, migrates and restarts; `scripts/deploy.sh --rollback` returns to the previous tags. `scripts/server-baseline.sh` hardens a new VPS and `scripts/check-ports.sh <host>` verifies only 22, 80 and 443 are open. See `docs/runbook.md`.
 
+## Releases
+
+A Release is one numbered version of the whole app (ADR 0004): a `vX.Y.Z` tag here whose commit holds `release.env`, naming the API and web images. Make one with Actions, **Release**, **Run workflow** on `main`:
+
+- Give the bump and the new images as `sha-<commit>`, the tags `publish.yml` pushes on a merge to `main`. A blank image keeps the last Release's (not when this run withdraws that Release: give both); the first Release needs both, and its number is one minor above the apps' highest `vX.Y.Z` tag.
+- Name any earlier Release this one withdraws, tick **cannot be rolled back** if it cannot, and list manual steps and new env values separated by `|`.
+- **Dry run** runs e2e and shows the number, release file and notes in the run's summary, and tags nothing.
+
+The workflow tags only after e2e passes on the two images, using the compose files and tests of the `main` commit being released, then creates the GitHub release. The tagged commit is on no branch. If creating the GitHub release fails after the tag was pushed, create it by hand (`gh release create vX.Y.Z --verify-tag`); running the workflow again makes the next number.
+
+`scripts/deploy.sh` does not read releases yet (store-infra#333): until the first Release is deployed, the apps are released as in the runbook.
+
 ## Launch tasks
 
 `scripts/launch-303-wizard.sh [before|golive]` walks the Owner through the SEO and Merchant Center launch tasks of store-infra#303: the server env and DNS, the Dashboard content, then, once the domain is live, the live feed and sitemap checks, Search Console and Merchant Center. It asks for no secrets and keeps only non-secret answers in `~/.local/state/store-infra-launch-303.state`. Menu names in Google's pages and in the Dashboard are written from memory and may differ a little.
@@ -62,7 +74,7 @@ Backend errors go to Sentry (scrubbed), logs are JSON with rotation, `scripts/al
 
 ## Checks
 
-`scripts/check.sh` runs the deploy-script, backup/restore, stack-status and e2e image-check tests (no running stack), validates both Compose configurations, asserts only `caddy` publishes ports, checks that `elasticsearch` is optional, internal and nothing depends on it, checks that `compose.images.yaml` changes only the app images and their build instructions, and validates the Caddyfile (the last step needs a Docker daemon).
+`scripts/check.sh` runs the deploy-script, backup/restore, stack-status, e2e image-check and release-planning tests (no running stack), validates both Compose configurations, asserts only `caddy` publishes ports, checks that `elasticsearch` is optional, internal and nothing depends on it, checks that `compose.images.yaml` changes only the app images and their build instructions, and validates the Caddyfile (the last step needs a Docker daemon).
 
 ## End-to-end smoke tests
 

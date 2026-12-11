@@ -13,6 +13,8 @@ echo "== stack status (sample compose output)"
 scripts/test-stack-status.sh
 echo "== e2e image check (fake docker)"
 scripts/test-e2e-images.sh
+echo "== release planning (throwaway git repo)"
+scripts/test-release.sh
 echo "== compose (placeholder + production)"
 docker compose config -q
 docker compose -f compose.yaml config -q
