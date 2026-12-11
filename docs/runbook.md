@@ -85,7 +85,7 @@ A Release is a tag in this repo (see "Releases" in the README). The script fetch
 
 The checkout then sits on the release's tag, not on `main`: do not `git pull` there. The backup and alert scripts run from this checkout, so a fix to them reaches a server with the next release. If `.deploy/` is lost on a live server, the script refuses to treat it as new; write the release it runs first (`mkdir -p .deploy && echo vX.Y.Z > .deploy/release`).
 
-The deploy then pulls the images, starts Postgres and Redis, runs `manage.py migrate` with the new api image, makes sure the `media` volume is owned by the app user (a root-owned volume makes photo uploads fail with a 500), restarts everything and waits for healthchecks (the optional Elasticsearch is started afterwards and only warns, see "Search suggestions"). A release that changes `caddy/` also recreates Caddy, which drops connections for a few seconds. If any step fails, the script exits non-zero, puts the old server files back and, once containers were touched, starts the previous images again. Brief downtime during the restart is accepted. The live tags are in `.deploy/current` and `.env`, the live release in `.deploy/release`. The release is also `STORE_RELEASE` in `.env`, which the Owner sees at the foot of the Dashboard sidebar.
+The deploy then pulls the images, starts Postgres and Redis, runs `manage.py migrate` with the new api image, makes sure the `media` volume is owned by the app user (a root-owned volume makes photo uploads fail with a 500), restarts everything and waits for healthchecks (the optional Elasticsearch is started afterwards and only warns, see "Search suggestions"). A release that changes `caddy/` also recreates Caddy, which drops connections for a few seconds. If any step fails, the script exits non-zero, puts the old server files back and, once containers were touched, starts the previous images again. Brief downtime during the restart is accepted. A release that cannot be rolled back differs: web, api, worker and beat are stopped before it migrates (Shoppers see the maintenance page), and a failure from then on leaves them stopped (see "A failed upgrade"). The live tags are in `.deploy/current` and `.env`, the live release in `.deploy/release`. The release is also `STORE_RELEASE` in `.env`, which the Owner sees at the foot of the Dashboard sidebar.
 
 **First Release, practised on Auraa** (store-infra#336, 2026-12-11). The Release workflow made `v0.21.0` from `sha-` images with e2e green (about 20 minutes). On the server: database backup, `scripts/deploy.sh v0.21.0`, `scripts/deploy.sh --rollback` to the image tags it ran before, then `v0.21.0` again, with the release shown at the foot of the Dashboard sidebar. No problems and no surprises.
 
@@ -97,7 +97,7 @@ scripts/deploy.sh --rollback          # back one release: server files and image
 
 It checks out the release before the live one, starts its images and records it as live. To upgrade again, `scripts/deploy.sh <release>`. It never goes two releases back: a second `--rollback` finds nothing. From a server's first release it returns to the image tags it ran before, on the checkout it had then (`main`, as after your last `git pull`). It needs no network unless an old image has been removed from the server. It refuses:
 
-- a release marked as one that cannot be rolled back (see "Going back without a rollback");
+- a release marked as one that cannot be rolled back, or one whose upgrade passed over such a release (see "Going back without a rollback");
 - a new installation's first release, which has nothing before it;
 - tracked files with local changes.
 
@@ -136,7 +136,20 @@ rclone copyto "$RCLONE_REMOTE/db-$(date -u +%F).sql.gz.age" "$RCLONE_REMOTE/befo
    ```
 5. Delete `db.sql` and the key. Photos are left as they are.
 
-`scripts/test-deploy.sh` checks the script's flow (tag and release deploys, the order of releases and the refusals, rollback, failures at each step, the Caddy recreate, the optional Elasticsearch) on a throwaway git clone against a fake docker, and runs inside `scripts/check.sh`.
+**A failed upgrade** of a release that cannot be rolled back. The script says that web, api, worker and beat are stopped; Shoppers see the maintenance page. The checkout and `.env` are already on the new release (vX.Y.Z), and `.deploy/release` still names the old one (vA.B.C). The old images cannot run on the changed database, so do not start them. `.deploy/migrating` makes the script refuse `--rollback` and older releases.
+
+1. Try again first. Read the error, `docker compose -f compose.yaml logs api`, fix the cause and run `scripts/deploy.sh vX.Y.Z`. If a newer release withdraws vX.Y.Z to fix it, deploy that one.
+2. If it cannot be fixed, restore. Follow steps 1 to 3 of "Going back without a rollback". No Orders were taken while the apps were stopped.
+3. Clear the marker, point `.env` back at the old images and deploy the old release. Keep the other `.deploy/` files, so a rollback from vA.B.C still works as before.
+   ```sh
+   rm .deploy/migrating
+   read -r api web <.deploy/current      # the tags of the old release
+   sed -i "s|^\(API_IMAGE=.*\):[^:]*$|\1:$api|; s|^\(WEB_IMAGE=.*\):[^:]*$|\1:$web|" .env
+   scripts/deploy.sh vA.B.C
+   ```
+4. Delete `db.sql` and the key.
+
+`scripts/test-deploy.sh` checks the script's flow (tag and release deploys, the order of releases and the refusals, rollback, failures at each step, a release that cannot be rolled back, the Caddy recreate, the optional Elasticsearch) on a throwaway git clone against a fake docker, and runs inside `scripts/check.sh`.
 
 ## Backups and restore drill
 

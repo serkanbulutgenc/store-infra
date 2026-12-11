@@ -472,4 +472,132 @@ release v0.21.0 sha-aaaaaaa sha-bbbbbbb
 scripts/deploy.sh v0.21.0 >/dev/null 2>"$work/err" || fail "first release"
 refused "nothing to roll back to" --rollback
 
+# --- Upgrading to a release that cannot be rolled back ---------------------------------------
+apps_stop="compose -f compose.yaml stop web api worker beat |"
+line_of() { grep -nF -- "$1" "$log" | head -1 | cut -d: -f1; }
+no_return_world() { # a server on v0.21.0; v0.22.0 cannot be rolled back
+  world
+  release v0.21.0 sha-aaaaaaa sha-bbbbbbb
+  EDIT='echo "# new" >>caddy/Caddyfile; echo "# new" >>compose.yaml' ROLLBACK=no release v0.22.0 sha-ccccccc sha-bbbbbbb
+  scripts/deploy.sh v0.21.0 >/dev/null 2>"$work/err" || fail "first release"
+  cp .env "$work/env.before"
+  : >"$log"
+}
+
+# The apps stop once the new images are here, before the database changes.
+no_return_world
+scripts/deploy.sh v0.22.0 >/dev/null 2>"$work/err" || fail "upgrade"
+[ -n "$(line_of "$apps_stop")" ] || fail "web, api, worker and beat must be stopped"
+[ "$(line_of "pull api")" -lt "$(line_of "$apps_stop")" ] || fail "pull while the old release still serves"
+[ "$(line_of "$apps_stop")" -lt "$(line_of "migrate --noinput")" ] || fail "stop before migrating"
+
+# From the migration on, the old images stay down, and the files and .env name the new release.
+no_start() { # no_start WHAT: no old image is started again
+  if grep "up -d" "$log" | grep -q "sha-aaaaaaa"; then fail "$1: the old images must not start"; fi
+}
+left_new() { # left_new WHAT: apps stopped, new files and images, the old release still the live one
+  expect_at v0.22.0
+  expect_live ghcr.io/acme/store-backend:sha-ccccccc
+  grep -qx "STORE_RELEASE=v0.22.0" .env || fail "$1: .env must name the new release"
+  expect_state release v0.21.0
+  expect_state current "sha-aaaaaaa sha-bbbbbbb"
+  expect_state migrating v0.22.0
+  tail -n1 "$log" | grep -qF "$apps_stop" || fail "$1: the apps must be left stopped"
+  grep -qF "scripts/deploy.sh v0.22.0" "$work/err" || fail "$1: should say how to try again"
+  grep -qF "backup" "$work/err" && grep -qF "A failed upgrade" "$work/err" || fail "$1: should say how to restore"
+}
+for step in "migrate --noinput" "chown -R" "up -d --remove-orphans"; do
+  no_return_world
+  if FAIL_STEP=$step FAIL_STEP_ON=sha-ccccccc scripts/deploy.sh v0.22.0 >/dev/null 2>"$work/err"; then fail "a failed '$step' must fail the deploy"; fi
+  no_start "failed '$step'"
+  left_new "failed '$step'"
+done
+
+# Before the migration the old release comes back, as ever.
+for step in "pull api" "stop web api worker beat" "up -d --wait --wait-timeout 180 postgres redis"; do
+  no_return_world
+  if FAIL_STEP=$step scripts/deploy.sh v0.22.0 >/dev/null 2>"$work/err"; then fail "a failed '$step' must fail the deploy"; fi
+  expect_at v0.21.0
+  cmp -s .env "$work/env.before" || fail "failed '$step': .env must keep the live images"
+  expect_state migrating ""
+  if [ "$step" = "pull api" ]; then
+    if grep -qE "stop |up -d" "$log"; then fail "a failed pull stops and restarts nothing"; fi
+  else
+    grep "$shop_up" "$log" | tail -n1 | grep -qF "$old_start" || fail "failed '$step': the old release must be started again"
+  fi
+done
+
+# A release that can be rolled back never stops its apps first.
+world
+release v0.21.0 sha-aaaaaaa sha-bbbbbbb
+release v0.22.0 sha-ccccccc sha-bbbbbbb
+scripts/deploy.sh v0.21.0 >/dev/null 2>"$work/err" || fail "first release"
+scripts/deploy.sh v0.22.0 >/dev/null 2>"$work/err" || fail "upgrade"
+if grep -q "compose.* stop " "$log"; then fail "no stop before a release that can be rolled back"; fi
+
+# After a failure past the migration, nothing leads back to the old images.
+failed_upgrade() {
+  no_return_world
+  if FAIL_STEP="migrate --noinput" scripts/deploy.sh v0.22.0 >/dev/null 2>"$work/err"; then fail "a failed migration must fail the deploy"; fi
+}
+failed_upgrade
+refused "A failed upgrade" --rollback
+refused "A failed upgrade" v0.21.0
+if FAIL_STEP="pull api" scripts/deploy.sh v0.22.0 >/dev/null 2>"$work/err"; then fail "a retry whose pull fails must fail"; fi
+no_start "a retry whose pull fails"
+left_new "a retry whose pull fails"
+
+# Trying again finishes the upgrade, with the Caddy recreate the failed run never reached.
+: >"$log"
+scripts/deploy.sh v0.22.0 >/dev/null 2>"$work/err" || fail "retry the upgrade"
+grep -qF -- "$caddy_up" "$log" || fail "a retry must recreate Caddy"
+expect_state release v0.22.0
+expect_state previous-release v0.21.0
+expect_state previous "sha-aaaaaaa sha-bbbbbbb"
+expect_state migrating ""
+refused "v0.22.0 cannot be rolled back" --rollback
+
+# The restore: with the marker removed, the older release is deployed again.
+failed_upgrade
+rm .deploy/migrating
+read -r api web <.deploy/current # the runbook's own commands
+sed -i "s|^\(API_IMAGE=.*\):[^:]*$|\1:$api|; s|^\(WEB_IMAGE=.*\):[^:]*$|\1:$web|" .env
+cmp -s <(grep _IMAGE= .env) <(grep _IMAGE= "$work/env.before") || fail "the runbook's commands must point .env back at the old images"
+scripts/deploy.sh v0.21.0 >/dev/null 2>"$work/err" || fail "deploy the older release after a restore"
+expect_at v0.21.0
+expect_live ghcr.io/acme/store-backend:sha-aaaaaaa
+
+# Only Caddy failing, after the new apps came up healthy: the upgrade stands, with a warning.
+no_return_world
+FAIL_STEP=--force-recreate scripts/deploy.sh v0.22.0 >/dev/null 2>"$work/err" || fail "a Caddy failure must not fail this upgrade"
+grep -qi "warning.*Caddy" "$work/err" || fail "must warn about Caddy"
+expect_at v0.22.0
+expect_state release v0.22.0
+expect_state migrating ""
+if grep -qF "$apps_stop" <(tail -n1 "$log"); then fail "healthy new apps stay up"; fi
+
+# A withdrawn release that cannot be rolled back marks the upgrade that passes over it.
+passed_over_world() {
+  world
+  release v0.21.0 sha-aaaaaaa sha-bbbbbbb
+  ROLLBACK=no release v0.22.0 sha-ccccccc sha-bbbbbbb
+  release v0.22.1 sha-ddddddd sha-bbbbbbb v0.22.0
+  scripts/deploy.sh v0.21.0 >/dev/null 2>"$work/err" || fail "first release"
+  : >"$log"
+}
+passed_over_world
+scripts/deploy.sh v0.22.1 >/dev/null 2>"$work/err" || fail "upgrade past a withdrawn release"
+[ -n "$(line_of "$apps_stop")" ] || fail "passing over a release that cannot be rolled back stops the apps"
+refused "v0.22.1 cannot be rolled back" --rollback
+
+# The fix for a failed upgrade may be a later release that withdraws it.
+failed_upgrade
+EDIT='echo "# new" >>caddy/Caddyfile; echo "# new" >>compose.yaml' release v0.22.1 sha-ddddddd sha-bbbbbbb v0.22.0
+: >"$log"
+scripts/deploy.sh v0.22.1 >/dev/null 2>"$work/err" || fail "the release that withdraws the failed one"
+grep -qF -- "$caddy_up" "$log" || fail "the fixing release must recreate Caddy"
+expect_state release v0.22.1
+expect_state migrating ""
+refused "v0.22.1 cannot be rolled back" --rollback
+
 echo OK

@@ -17,17 +17,25 @@
 # image, make sure the media volume belongs to the app user, restart everything on the
 # new images and wait for healthchecks, and recreate Caddy if its files changed. If a step
 # fails, the server files go back and, once containers were touched, the previous images
-# are started again. Elasticsearch (profile `search`) is optional: it is started
+# are started again, except once a release that cannot be rolled back has begun to migrate
+# (below). Elasticsearch (profile `search`) is optional: it is started
 # afterwards and only warns when unhealthy.
 #
 # A rollback goes to the release before the live one, or from a server's first release to
 # the pair of image tags and the checkout it had. Never two releases back, and not from a
-# release marked as one that cannot be rolled back. Before the first Release, --rollback
+# release marked as one that cannot be rolled back. An upgrade is also treated so when a
+# release it passes over is marked. Before the first Release, --rollback
 # restarts the previous pair of images, and running it again flips back.
 #
 # Migrations must stay backwards compatible with the previous release for one deploy
 # (add before you use, drop only in a later release), because a rollback restarts the
 # old images against the already-migrated database and never un-migrates.
+#
+# A release marked ROLLBACK=no breaks that rule. web, api, worker and beat are stopped before
+# it migrates, and a failure from there on leaves them stopped on the new files and images
+# (runbook, "A failed upgrade"). .deploy/migrating names that release until a deploy of it,
+# or of a later one, succeeds; meanwhile rollback and older releases are refused. Only a
+# failed Caddy recreate is then just a warning.
 #
 # State: .deploy/current and .deploy/previous hold "api_tag web_tag". On releases,
 # .deploy/release and previous-release name them and previous-checkout says what was
@@ -140,11 +148,28 @@ rollbackable() { # rollbackable RELEASE: whether it is not marked as one that ca
   ! grep -qx 'ROLLBACK=no' <<<"$file"
 }
 
+no_return() { # no_return AFTER UPTO: a release after AFTER, up to UPTO, cannot be rolled back
+  # One passed over counts: the releases after it still carry its database changes.
+  local release
+  for release in $RELEASES; do
+    if older "$1" "$release" && ! older "$2" "$release" && ! rollbackable "$release"; then return 0; fi
+  done
+  return 1
+}
+
 require_clean() { # stop on local changes to tracked files: a checkout could carry them along
   local dirty
   dirty=$(git status --porcelain --untracked-files=no)
   [ -z "$dirty" ] || die "tracked files have local changes; nothing was touched:
 $dirty"
+}
+
+require_finished() { # require_finished [TARGET]: refuse to leave an upgrade that stopped past migrating
+  local target
+  target=$(cat "$STATE/migrating" 2>/dev/null) || return 0
+  [ $# -eq 1 ] && ! older "$1" "$target" && return 0 # that release again, or one past it
+  die "the upgrade to $target stopped after the database may have changed, and the old images cannot run
+on it. Run scripts/deploy.sh $target again, or restore the backup (runbook, \"A failed upgrade\")."
 }
 
 older() { # older A B: A comes before B (an empty A comes before everything)
@@ -198,11 +223,18 @@ recreate_caddy() { # a changed Caddyfile is a new file: the running container ke
   compose up -d --force-recreate --no-deps --wait --wait-timeout "$WAIT_TIMEOUT" caddy
 }
 
+caddy_failed() { # fail the deploy, unless the new apps are up and there is no way back
+  [ -n "${NO_RETURN:-}" ] || return 1
+  echo "deploy: warning: Caddy was not recreated; run: docker compose up -d --force-recreate --no-deps caddy" >&2
+}
+
 # Undo a deploy that stopped partway. Set as the EXIT trap, so it also covers any step that
 # fails and an interrupted run.
 put_back() {
   local status=$?
   trap - EXIT
+  # Once the database may have changed, nothing goes back: not the images, not the files.
+  [ ! -e "$STATE/migrating" ] || stay_stopped "$status"
   echo "deploy: $FAILED" >&2
   if [ -n "$BEFORE" ]; then
     echo "deploy: putting the server files back to $BEFORE" >&2
@@ -216,6 +248,27 @@ put_back() {
   exit "$status"
 }
 
+stay_stopped() { # stay_stopped STATUS: a failure past the migration of a release with no way back
+  local target
+  target=$(cat "$STATE/migrating")
+  compose stop web api worker beat || echo "deploy: warning: could not stop the apps; stop them by hand" >&2
+  cat >&2 <<EOF
+deploy: $target was not deployed, and the database may already be changed. The old images
+cannot run on it, so web, api, worker and beat are stopped. The server files and .env stay
+on $target. Fix the cause and run: scripts/deploy.sh $target
+Or restore the backup taken before the upgrade: runbook, "A failed upgrade".
+EOF
+  exit "$1"
+}
+
+mark_migrating() { # mark_migrating API_IMAGE WEB_IMAGE RELEASE: from here there is no going back
+  echo "$3" >"$STATE/migrating"
+  # .env names the new images now, so a plain `docker compose up -d` cannot start the old ones.
+  set_env API_IMAGE "$1"
+  set_env WEB_IMAGE "$2"
+  set_env STORE_RELEASE "$3"
+}
+
 deploy() { # deploy API_IMAGE WEB_IMAGE RELEASE: pull, migrate, restart; BEFORE and CADDY are optional
   TOUCHED="" OLD_API="" OLD_WEB="" OLD_NAME=""
   if [ -f "$STATE/current" ] || [ -f "$STATE/release" ]; then # something is running
@@ -227,7 +280,10 @@ deploy() { # deploy API_IMAGE WEB_IMAGE RELEASE: pull, migrate, restart; BEFORE 
 
   API_IMAGE=$1 WEB_IMAGE=$2 compose pull api worker beat web
   TOUCHED=1
+  # The old apps cannot run on the new database, so they stop before it changes.
+  [ -z "${NO_RETURN:-}" ] || compose stop web api worker beat
   compose up -d --wait --wait-timeout "$WAIT_TIMEOUT" postgres redis
+  [ -z "${NO_RETURN:-}" ] || mark_migrating "$1" "$2" "$3"
   echo "== migrating"
   API_IMAGE=$1 compose run --rm --no-deps api python manage.py migrate --noinput
 
@@ -239,8 +295,9 @@ deploy() { # deploy API_IMAGE WEB_IMAGE RELEASE: pull, migrate, restart; BEFORE 
 
   echo "== restarting"
   start "$1" "$2" "$3"
-  [ -z "$CADDY" ] || recreate_caddy
+  [ -z "$CADDY" ] || recreate_caddy || caddy_failed
   trap - EXIT
+  rm -f "$STATE/migrating"
 }
 
 # Go back one release: the previous release, or the pair of image tags the server ran before
@@ -253,10 +310,11 @@ rollback_release() { # rollback_release LIVE
   if [ -z "$to" ] && { [ ! -f "$STATE/previous" ] || [ ! -f "$STATE/previous-checkout" ]; }; then
     die "nothing to roll back to; to upgrade, name a release"
   fi
-  rollbackable "$1" ||
-    die "$1 cannot be rolled back: restore the backup taken before the upgrade (runbook, \"Going back without a rollback\")"
   require_clean
   load_releases
+  if no_return "$to" "$1"; then
+    die "$1 cannot be rolled back: restore the backup taken before the upgrade (runbook, \"Going back without a rollback\")"
+  fi
   if [ -n "$to" ]; then
     grep -qxF -- "$to" <<<"$RELEASES" || die "there is no release $to here to roll back to"
     release_images "$to"
@@ -304,6 +362,11 @@ deploy_release() { # deploy_release RELEASE: the checkout is already at the rele
   if [ -f "$STATE/current" ] || [ -n "$live" ]; then
     if [ -z "$live" ] || ! git diff --quiet "$BEFORE" HEAD -- caddy; then CADDY=1; fi
   fi
+  # With nothing running, there are no old images to keep down.
+  load_releases
+  if { [ -f "$STATE/current" ] || [ -n "$live" ]; } && no_return "$live" "$1"; then NO_RETURN=1; fi
+  # A retry is already on the new files, so the diff cannot tell: Caddy may still run the old.
+  [ ! -e "$STATE/migrating" ] || CADDY=1
   release_images "$1"
   echo "== deploying $1: api=$API_REF web=$WEB_REF"
   deploy "$API_REF" "$WEB_REF" "$1"
@@ -323,6 +386,7 @@ if [ -n "${DEPLOY_FROM:-}" ]; then
 fi
 
 if [ "${1:-}" = "--rollback" ]; then
+  require_finished
   live=$(cat "$STATE/release" 2>/dev/null || true)
   if [ -n "$live" ]; then
     rollback_release "$live"
@@ -355,6 +419,7 @@ if [ -n "$RELEASES" ]; then
   [ $# -eq 1 ] || die "name one release${next:+; the next one is $next}"
   target=$1
   require_clean
+  require_finished "$target"
   check_release "$live" "$target"
   # No state at all is a new installation, unless there is already a database. The marker
   # lets a first installation that failed be tried again.
