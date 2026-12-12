@@ -394,7 +394,9 @@ after_golive() {
     curl -s --max-time 30 "$SITE/iletisim" | grep -qF "$email" && r=ok || r=bad
     verdict "/iletisim shows the seller email ($email)" "$r"
   fi
-  link=$(grep -o '<g:link>[^<]*size=[0-9][^<]*' <<<"$feed" | head -n1 | sed 's/^<g:link>//; s/&amp;/\&/g' || true)
+  # Links name Option value IDs (`?o12=34&o13=56`), so find the item by its <g:size>.
+  link=$(sed 's/<item>/\n<item>/g' <<<"$feed" | grep '<g:size>[0-9]' | head -n1 \
+    | grep -o '<g:link>[^<]*' | sed 's/^<g:link>//; s/&amp;/\&/g' || true)
   if [[ -n "$link" ]]; then
     say "A numbered-size link from the feed:"
     cmd "$link"
