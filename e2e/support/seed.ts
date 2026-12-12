@@ -805,7 +805,8 @@ export function seedImportShop(): ImportSeed {
   const script = `
 from allauth.account.models import EmailAddress
 from django.contrib.auth.models import Group
-from store_backend.services import catalog
+from oscar.apps.catalogue.models import ProductClass
+from store_backend.services import catalog, options
 from store_backend.users.models import User
 
 owner = User(email=${JSON.stringify(owner.email)}, is_staff=True)
@@ -814,6 +815,9 @@ owner.save()
 owner.groups.add(Group.objects.get(name="Owner"))
 EmailAddress.objects.create(user=owner, email=owner.email, verified=True, primary=True)
 catalog.create_colour(${JSON.stringify(colour)}, "#336699")
+# A new store's classes have only Renk until a Variant exists; the file needs Beden too.
+for product_class in ProductClass.objects.filter(name="Giyim"):
+    options.sync_class(product_class)
 print("SEEDED")
 `;
   const out = runDjangoScript(script);
@@ -840,7 +844,8 @@ export function seedXmlImportShop(): XmlImportSeed {
   const out = runDjangoScript(`
 from allauth.account.models import EmailAddress
 from django.contrib.auth.models import Group
-from store_backend.services import catalog
+from oscar.apps.catalogue.models import ProductClass
+from store_backend.services import catalog, options
 from store_backend.users.models import User
 
 owner = User(email=${JSON.stringify(owner.email)}, is_staff=True)
@@ -850,6 +855,9 @@ owner.groups.add(Group.objects.get(name="Owner"))
 EmailAddress.objects.create(user=owner, email=owner.email, verified=True, primary=True)
 catalog.create_category(${JSON.stringify(category)})
 catalog.create_colour(${JSON.stringify(colour)}, "#223366")
+# A new store's classes have only Renk until a Variant exists; the file needs Beden too.
+for product_class in ProductClass.objects.filter(name="Giyim"):
+    options.sync_class(product_class)
 print("SEEDED")
 `);
   if (!out.includes("SEEDED")) throw new Error(`seeding failed (see api container logs for the traceback):\n${out}`);

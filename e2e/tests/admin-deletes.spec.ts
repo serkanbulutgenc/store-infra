@@ -3,7 +3,7 @@ import { useStaffLogin } from "../support/auth";
 import { runDjangoScript } from "../support/stack";
 import { rowMenu } from "../support/row-menu";
 
-// Ticket 73: the shared delete dialog on Brands, Colours, Products and Variants.
+// Ticket 73: the shared delete dialog on Brands, Option values, Products and Variants.
 const run = Date.now().toString(36);
 const n = {
   brandUsed: `Marka Dolu ${run}`,
@@ -41,7 +41,7 @@ print("SEEDED")
 const OWNER = [
   "delete_catalogue",
   "manage_brands",
-  "manage_colours",
+  "manage_options",
   "manage_products",
   "archive_products",
 ];
@@ -88,16 +88,16 @@ test.describe("Owner", () => {
     await expect(page.getByText(n.brandBatch)).toHaveCount(0);
   });
 
-  test("a Colour in use offers Pasifleştir; a free one is deleted", async ({ page }) => {
-    await page.goto("/admin/colours?size=100");
-    await rowMenu(page, n.colourUsed, "Sil");
-    await confirm(page);
+  test("an Option value in use offers Pasifleştir; a free one is deleted", async ({ page }) => {
+    await page.goto("/admin/options?size=100");
+    await page.getByRole("link", { name: "Renk", exact: true }).click();
+    await del(page, n.colourUsed).click();
     await expect(dialog(page).getByRole("alert")).toBeVisible();
     await dialog(page).getByRole("button", { name: "Pasifleştir" }).click();
-    await expect(page.getByText("Renk pasifleştirildi.")).toBeVisible();
-    await expect(page.locator("tr", { hasText: n.colourUsed })).toContainText("Pasif");
+    await expect(page.getByText("Değer pasifleştirildi.")).toBeVisible();
+    await expect(page.locator("li", { hasText: n.colourUsed })).toContainText("Pasif");
 
-    await rowMenu(page, n.colourFree, "Sil");
+    await del(page, n.colourFree).click();
     await confirm(page);
     await expect(page.getByText(n.colourFree)).toHaveCount(0);
   });
@@ -139,10 +139,10 @@ print("SEEDED")
 }
 
 test.describe("Staff", () => {
-  useStaffLogin(["manage_brands", "manage_colours", "manage_products"], seedForStaff);
+  useStaffLogin(["manage_brands", "manage_products"], seedForStaff);
 
   test("have no delete buttons", async ({ page }) => {
-    for (const path of ["/admin/brands", "/admin/colours", "/admin/products"]) {
+    for (const path of ["/admin/brands", "/admin/products"]) {
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       await expect(page.getByRole("button", { name: /^.* sil$/ })).toHaveCount(0);

@@ -78,13 +78,14 @@ test("the Owner saves a source with its mapping", async ({ page }) => {
     category: "category",
     price: "price",
     variant_code: "@id",
-    colour: "colour",
-    size: "size",
     stock: "stock",
   };
   for (const [key, path] of Object.entries(map)) {
     await page.locator(`#map-${key}`).selectOption(path);
   }
+  // Each Option is read from its own file field (store-infra#354).
+  await page.getByLabel(/^Renk/).selectOption("colour");
+  await page.getByLabel(/^Beden/).selectOption("size");
   await page.locator("#rule-class").selectOption({ label: "Giyim" });
   await page.getByRole("button", { name: "Kaydet" }).click();
   await expect(page.getByRole("link", { name: sourceName() })).toBeVisible();
