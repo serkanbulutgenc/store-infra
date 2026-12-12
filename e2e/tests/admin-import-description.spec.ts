@@ -24,7 +24,7 @@ const title = () => `E2E Ithal ${seed.run}`;
 /** One Product with two variants (S, M); only the Description differs between files. */
 function csv(description: string): Buffer {
   const quoted = `"${description.replace(/"/g, '""')}"`;
-  const head = "product_name,category,brand,product_class,colour,size,sku,shelf_price_try,kdv_class,quantity,notes,description";
+  const head = "product_name,category,brand,product_class,Renk,Beden,sku,shelf_price_try,kdv_class,quantity,notes,description";
   const row = (size: string) =>
     `${title()},E2E Ithal ${seed.run},,Giyim,${seed.colour},${size},,150.00,,4,,${quoted}`;
   return Buffer.from(`${head}\n${row("S")}\n${row("M")}\n`);
@@ -82,4 +82,22 @@ test("an empty Description cell never clears the stored one", async ({ page }) =
   await expect(page.getByRole("region", { name: "Önizleme" })).toContainText("0 değişen ürün");
   await expect(confirm(page)).toBeDisabled();
   expect(descriptionOf(title())).toBe("Yeni **açıklama**");
+});
+
+// One column per Option, headed by its name (store-infra#354): a value the Option does not have is
+// a row error that names the column, and the file cannot be confirmed.
+test("a value its Option does not have is an error naming the column", async ({ page }) => {
+  const head = "product_name,category,product_class,Renk,Beden,shelf_price_try,quantity";
+  const row = `${title()} Hatalı,E2E Ithal ${seed.run},Giyim,${seed.colour},Dev Beden,150.00,4`;
+  await page.goto("/admin/import");
+  await page.getByLabel("CSV dosyası").setInputFiles({
+    name: "hatali.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(`${head}\n${row}\n`),
+  });
+  const summary = page.getByRole("region", { name: "Önizleme" });
+  await expect(summary).toContainText("1 hatalı satır");
+  await expect(summary.getByRole("cell", { name: "beden", exact: true })).toBeVisible();
+  await expect(summary).toContainText("Bilinmeyen Beden değeri");
+  await expect(confirm(page)).toBeDisabled();
 });
